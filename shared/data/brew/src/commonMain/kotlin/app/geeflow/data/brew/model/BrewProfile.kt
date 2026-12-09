@@ -14,6 +14,8 @@ data class BrewProfile(
     val singleDoseSettings: SingleDoseSettings = SingleDoseSettings(),
     val program: BrewProgram,
     val position: Int = 0,
+    /** Intended beverage yield per gram of dry coffee, independent of the profile stop condition. */
+    val intendedRatio: Float = 2f,
 ) {
     /** Convenience view for simple phase presentation and native adapters. */
     val steps: List<ProfileStep> get() = (program as? BrewProgram.Phases)?.phases.orEmpty().map { phase ->

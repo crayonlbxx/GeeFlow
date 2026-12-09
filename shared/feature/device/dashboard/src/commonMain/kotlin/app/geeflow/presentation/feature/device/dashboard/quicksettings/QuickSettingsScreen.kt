@@ -81,7 +81,7 @@ internal fun QuickSettingsScreen(
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.Center)
                     .padding(bottom = 16.dp),
             )
         }

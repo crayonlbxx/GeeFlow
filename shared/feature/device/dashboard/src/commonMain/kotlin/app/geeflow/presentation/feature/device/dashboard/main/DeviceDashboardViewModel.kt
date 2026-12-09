@@ -454,6 +454,7 @@ internal class DeviceDashboardViewModel(
                     brewBoilerTemp = state.brewBoilerTemp?.roundDecimalsTo(1)?.toString(),
                     steamBoilerTemp = state.steamBoilerTemp?.roundDecimalsTo(1)?.toString(),
                     pressure = state.pressure?.roundDecimalsTo(1)?.toString(),
+                    weightGrams = state.weight,
                     connectionStatus = when (state.connectionStatus) {
                         ConnectionStatus.Disconnected -> Device.ConnectionStatus.Disconnected
                         ConnectionStatus.Connecting -> Device.ConnectionStatus.Connecting

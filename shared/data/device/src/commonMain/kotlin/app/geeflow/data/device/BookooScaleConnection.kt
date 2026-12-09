@@ -2,6 +2,7 @@ package app.geeflow.data.device
 
 import app.geeflow.data.device.ble.BleScanCoordinator
 import app.geeflow.data.device.model.BookooScaleFrame
+import app.geeflow.data.device.impl.controller.WRITE_TYPE_NO_RESPONSE
 import dev.bluefalcon.core.BlueFalcon
 import dev.bluefalcon.core.BluetoothPeripheral
 import dev.bluefalcon.core.BluetoothPeripheralState
@@ -316,6 +317,19 @@ class BookooScaleConnection(
         retryJob?.cancelAndJoin()
         retryJob = null
         mutex.withLock { disconnectLocked() }
+    }
+
+    /** Sends the BOOKOO tare command (03 0A 01 00 00 08). */
+    suspend fun tare() = mutex.withLock {
+        val peripheral = connectedPeripheral ?: error("BOOKOO scale is not connected")
+        val command = peripheral.characteristics.firstOrNull { it.uuid.toString().endsWith(COMMAND_UUID, true) }
+            ?: error("BOOKOO command characteristic is unavailable")
+        blueFalcon.writeCharacteristic(
+            peripheral,
+            command,
+            byteArrayOf(0x03, 0x0A, 0x01, 0x00, 0x00, 0x08),
+            WRITE_TYPE_NO_RESPONSE,
+        )
     }
 
     private suspend fun disconnectLocked() {

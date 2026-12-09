@@ -4,7 +4,7 @@ The private HK library stores portable profiles and favorites. Local database ID
 
 ## Catalog and authenticated API
 
-Catalog schema 1 stores legacy programs. Schema 2 also stores conditional recipe programs, original Decent JSON, template phases, independent dose/yield settings and original recordings. The updated service and app accept both versions. Unknown execution fields and unsupported versions fail validation. A schema-2 catalog cannot be overwritten by a schema-1 write.
+Catalog schema 1 stores legacy programs. Schema 2 also stores conditional recipe programs, original Decent JSON, template phases, independent dose/yield settings, original recordings and per-profile intended brew ratios. The `intendedRatio` profile field is optional for older records and must be positive when present. The service and app accept both catalog versions. Unknown execution fields and unsupported versions fail validation. A schema-2 catalog cannot be overwritten by a schema-1 write.
 
 - `GET /profile-library/api/v1/health` returns service status without profile data.
 - `GET /profile-library/api/v1/catalog` requires `Authorization: Bearer <library token>`.

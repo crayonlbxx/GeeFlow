@@ -142,6 +142,7 @@ import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_rec
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_import_recipe
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_recipe_actions
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_scale_required
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_grind
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_ready_recipe
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_edit_recipe
 import org.jetbrains.compose.resources.stringResource
@@ -609,6 +610,11 @@ private fun HistoryColumn(
                         brew.description,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "${stringResource(Res.string.dashboard_grind)} · ${brew.grindSetting?.takeIf(String::isNotBlank) ?: "—"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

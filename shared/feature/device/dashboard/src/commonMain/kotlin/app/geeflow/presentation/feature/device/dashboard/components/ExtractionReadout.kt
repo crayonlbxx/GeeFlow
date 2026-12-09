@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.geeflow.data.brew.model.Condition
 import app.geeflow.data.brew.model.BrewProgram
-import app.geeflow.data.user.model.FlowChartRange
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardViewState
 import app.geeflow.presentation.feature.device.dashboard.main.historicalRecipeValues
 import app.geeflow.presentation.feature.device.dashboard.main.shotDurationSeconds
@@ -47,7 +46,6 @@ import geeflow.shared.core.ui.generated.resources.unit_grams_per_second
 import geeflow.shared.core.ui.generated.resources.unit_milliliters
 import geeflow.shared.core.ui.generated.resources.unit_milliliters_per_second
 import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_disconnected
-import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_flow_range_exceeded
 import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_last_shot
 import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_live
 import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_output
@@ -92,11 +90,6 @@ internal fun ExtractionReadout(
         connected -> 0.0
         else -> null
     }
-    val targetFlow = activeProfile?.targetData?.values
-        ?.maxOfOrNull { it.volumePerSecond.toDouble() }
-        ?.takeIf { it > 0.0 }
-    val flowRangeMax = FlowChartRange.TWELVE.maxMillilitersPerSecond
-    val overRange = listOfNotNull(flow, targetFlow).maxOrNull()?.takeIf { it > flowRangeMax }
     val output = outputReading(
         state, activeProfile, lastPoint?.weight?.toDouble(), lastPoint?.volume?.toDouble(),
         (cupFlowGramsPerSecond ?: lastPoint?.weightPerSecond.takeIf { targetWeightGrams == null })

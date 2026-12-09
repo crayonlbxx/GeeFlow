@@ -83,6 +83,7 @@ data class DeviceDashboardViewState(
         val brewBoilerTemp: String? = null,
         val steamBoilerTemp: String? = null,
         val pressure: String? = null,
+        val weightGrams: Float? = null,
         val connectionStatus: ConnectionStatus = ConnectionStatus.Disconnected,
         val brewStatus: BrewStatus = BrewStatus.Idle,
         val dispensingHotWater: Boolean = false,

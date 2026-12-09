@@ -102,7 +102,13 @@ internal class ProfileListViewModel(
         launch {
             getFavoriteProfiles().collect { favorites ->
                 favoriteProfileIds = favorites
-                modify { copy(profiles = profiles.map { it.copy(favorite = it.id in favorites) }) }
+                modify {
+                    copy(
+                        profiles = profiles
+                            .map { it.copy(favorite = it.id in favorites) }
+                            .favoritesFirst(),
+                    )
+                }
             }
         }
         launch {
@@ -237,12 +243,18 @@ internal class ProfileListViewModel(
         historyEntries = historyEntries.map { entry ->
             if (entry.id == entryId) entry.copy(grindSetting = event.grindSetting) else entry
         }
+        modify {
+            copy(history = history.map { brew ->
+                if (brew.id == event.id) brew.copy(grindSetting = event.grindSetting) else brew
+            })
+        }
     }
 
     private suspend fun BrewHistoryEntry.toHistoryBrew() = ProfileListViewState.HistoryBrew(
         id = id.toString(),
         name = displayName(),
         description = getString(Res.string.brew_history_description, startedAt.formatted(), durationSeconds),
+        grindSetting = grindSetting,
     )
 
     private suspend fun BrewHistoryEntry.displayName(): String = profileName ?: getString(
@@ -259,9 +271,10 @@ internal class ProfileListViewModel(
 
         val profile = profiles.removeAt(from)
         profiles.add(to, profile)
-        modify { copy(profiles = profiles) }
+        val orderedProfiles = profiles.favoritesFirst()
+        modify { copy(profiles = orderedProfiles) }
 
-        val reorderedDomainProfiles = profiles
+        val reorderedDomainProfiles = orderedProfiles
             .mapNotNull { profile -> currentDomainProfiles.find { it.id.toString() == profile.id } }
             .mapIndexed { index, brewProfile -> brewProfile.copy(position = index) }
 
@@ -304,7 +317,9 @@ internal class ProfileListViewModel(
                     else -> 2
                 }
             }.thenBy { it.position }.thenBy { it.name.lowercase() },
-        )
+        ).map { it to (it.id.toString() in favoriteProfileIds) }
+            .sortedByDescending { it.second }
+            .map { it.first }
         currentDomainProfiles = orderedProfiles
         if (orderedProfiles.isEmpty()) return
         val selectedProfileId = viewState.value.profiles.find { it.selected }?.id ?: orderedProfiles.first().id.toString()
@@ -340,6 +355,7 @@ internal class ProfileListViewModel(
         targetData = profile.toTargetData(),
         controlKind = profile.program.controlKind(),
         favorite = profile.id.toString() in favoriteProfileIds,
+        intendedRatio = profile.intendedRatio,
     )
 
     private companion object {
@@ -347,6 +363,10 @@ internal class ProfileListViewModel(
         private const val SEARCH_DEBOUNCE_MS = 300L
     }
 }
+
+private fun List<ProfileListViewState.Profile>.favoritesFirst(): List<ProfileListViewState.Profile> =
+    sortedByDescending { it.favorite }
+        .mapIndexed { index, profile -> profile.copy(number = (index + 1).toString()) }
 
 private val HistoryDateTimeFormat = LocalDateTime.Format {
     year()

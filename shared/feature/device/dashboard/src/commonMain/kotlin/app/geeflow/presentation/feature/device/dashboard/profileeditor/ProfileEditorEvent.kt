@@ -15,7 +15,7 @@ internal sealed interface ProfileEditorEvent {
     data object StopClicked : ProfileEditorEvent
     data class ToggleChartVisibility(val type: DashboardChartType) : ProfileEditorEvent
     data object EditDetailsClicked : ProfileEditorEvent
-    data class DetailsConfirmed(val name: String, val description: String) : ProfileEditorEvent
+    data class DetailsConfirmed(val name: String, val description: String, val intendedRatio: Float) : ProfileEditorEvent
     data object AddStepClicked : ProfileEditorEvent
     data class StepClicked(val id: Long) : ProfileEditorEvent
     data class StepRemoved(val id: Long) : ProfileEditorEvent

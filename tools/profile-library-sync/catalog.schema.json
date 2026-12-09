@@ -795,6 +795,10 @@
         },
         "program": {
           "$ref": "#/$defs/program"
+        },
+        "intendedRatio": {
+          "type": "number",
+          "exclusiveMinimum": 0
         }
       },
       "required": [

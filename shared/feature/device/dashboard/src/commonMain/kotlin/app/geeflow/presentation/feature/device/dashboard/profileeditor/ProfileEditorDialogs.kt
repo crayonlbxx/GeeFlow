@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,6 +31,7 @@ import geeflow.shared.feature.device.dashboard.generated.resources.Res
 import geeflow.shared.feature.device.dashboard.generated.resources.profile_editor_details_description
 import geeflow.shared.feature.device.dashboard.generated.resources.profile_editor_details_name
 import geeflow.shared.feature.device.dashboard.generated.resources.profile_editor_details_title
+import geeflow.shared.feature.device.dashboard.generated.resources.profile_editor_intended_ratio
 import geeflow.shared.feature.device.dashboard.generated.resources.profile_editor_finish_title_volume
 import geeflow.shared.feature.device.dashboard.generated.resources.profile_editor_finish_title_weight
 import org.jetbrains.compose.resources.stringResource
@@ -45,7 +48,8 @@ internal fun ProfileEditorDialogs(
         is ProfileEditorDialog.Details -> ProfileDetailsDialog(
             currentName = viewState.profileName,
             currentDescription = viewState.description,
-            onConfirm = { name, description -> onEvent(DetailsConfirmed(name, description)) },
+            currentRatio = viewState.intendedRatio,
+            onConfirm = { name, description, ratio -> onEvent(DetailsConfirmed(name, description, ratio)) },
             onDismiss = onDismiss,
         )
 
@@ -62,11 +66,13 @@ internal fun ProfileEditorDialogs(
 private fun ProfileDetailsDialog(
     currentName: String,
     currentDescription: String,
-    onConfirm: (name: String, description: String) -> Unit,
+    currentRatio: Float,
+    onConfirm: (name: String, description: String, ratio: Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val nameState = rememberTextFieldState(initialText = currentName)
     val descriptionState = rememberTextFieldState(initialText = currentDescription)
+    val ratioState = rememberTextFieldState(initialText = currentRatio.toString())
     EditorDialog(
         onDismiss = onDismiss,
         title = { GeeFlowDialogTopBar(stringResource(Res.string.profile_editor_details_title), onDismiss) },
@@ -84,9 +90,18 @@ private fun ProfileDetailsDialog(
             label = { Text(stringResource(Res.string.profile_editor_details_description)) },
             modifier = Modifier.fillMaxWidth(),
         )
+        VerticalSpacer(12.dp)
+        GeeFlowOutlinedTextField(
+            state = ratioState,
+            lineLimits = TextFieldLineLimits.SingleLine,
+            label = { Text(stringResource(Res.string.profile_editor_intended_ratio)) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.fillMaxWidth(),
+        )
         VerticalSpacer(24.dp)
-        ConfirmButton(enabled = nameState.text.isNotBlank()) {
-            onConfirm(nameState.text.toString(), descriptionState.text.toString())
+        val ratio = ratioState.text.toString().toFloatOrNull()
+        ConfirmButton(enabled = nameState.text.isNotBlank() && ratio != null && ratio in 0.1f..10f) {
+            onConfirm(nameState.text.toString(), descriptionState.text.toString(), ratio!!)
         }
     }
 }

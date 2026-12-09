@@ -178,7 +178,7 @@ internal class ProfileEditorViewModel(
         is ToggleChartVisibility -> launch { toggleChartVisibility(event.type.toDomain()) }
         is EditDetailsClicked -> modify { copy(dialog = ProfileEditorDialog.Details) }
         is DetailsConfirmed -> modify {
-            copy(profileName = event.name, description = event.description, dialog = null)
+            copy(profileName = event.name, description = event.description, intendedRatio = event.intendedRatio, dialog = null)
         }
 
         is AddStepClicked -> openStepEditor(null)
@@ -215,6 +215,7 @@ internal class ProfileEditorViewModel(
                 displayDescription = displayDescription,
                 finishTarget = profile.finishCondition.toFinishTarget(),
                 singleDoseSettings = profile.singleDoseSettings,
+                intendedRatio = profile.intendedRatio,
             )
         }
         updateSteps {
@@ -302,6 +303,7 @@ internal class ProfileEditorViewModel(
             description = state.description,
             autoLinkOpen = sourceProfile?.autoLinkOpen ?: false,
             singleDoseSettings = state.singleDoseSettings,
+            intendedRatio = state.intendedRatio,
             program = sourceProfile?.program?.takeIf { it.version == 2 }?.withFinishConfiguration(state.finishTarget.toCondition())
                 ?: sourceProfile?.recording?.let { BrewProgram.Recording(it) }
                 ?: BrewProgram.Phases(state.steps.map { it.toPhase() }),
@@ -331,6 +333,7 @@ internal class ProfileEditorViewModel(
             finishCondition = profile.finishCondition,
             program = profile.program,
             singleDoseSettings = profile.singleDoseSettings,
+            intendedRatio = profile.intendedRatio,
         )
         navigate(NavEvent.Back)
     }

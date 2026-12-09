@@ -59,8 +59,8 @@ class BrewProfileRepositoryImpl(
                 val replacement = defaultBrewProfileProvider.standardizedDescription(profile.name, profile.description)
                 if (replacement != null) addBrewProfile(profile.copy(description = replacement))
             }
-            if (existingNames.none { it.startsWith("Adaptive v2", ignoreCase = true) }) {
-                val adaptive = defaults.firstOrNull { it.name == ADAPTIVE_PROFILE_NAME }
+            if (existingNames.none { it.startsWith(ADAPTIVE_PROFILE_NAME, ignoreCase = true) }) {
+                val adaptive = defaults.firstOrNull { it.name.startsWith(ADAPTIVE_PROFILE_NAME, ignoreCase = true) }
                 if (adaptive != null) {
                     val firstPosition = existing.minOfOrNull { it.position } ?: 0
                     addBrewProfile(adaptive.copy(position = firstPosition - 1))

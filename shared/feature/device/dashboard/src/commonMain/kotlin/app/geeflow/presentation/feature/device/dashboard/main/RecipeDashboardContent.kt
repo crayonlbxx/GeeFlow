@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -37,12 +39,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,6 +61,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.navigationevent.NavigationEventInfo
@@ -63,6 +77,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.flow.distinctUntilChanged
 import app.geeflow.data.brew.model.Condition
 import app.geeflow.data.brew.model.BrewMetric
 import app.geeflow.data.brew.model.ConditionOperator
@@ -118,8 +133,6 @@ import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_pha
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_phase_time
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_source_details
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_parameters
-import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_history_grind_saved
-import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_history_save_grind
 import geeflow.shared.feature.device.dashboard.generated.resources.profile_editor_details_description
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_dose
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_grind
@@ -134,6 +147,7 @@ import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_mac
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_reference_yield
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_pause
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_weight_stop_unavailable
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_stopping_for_weight
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_decrease
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_increase
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_machine_error
@@ -213,7 +227,8 @@ internal fun RecipeDashboardContent(
             is Condition.Weight -> finish.target
             else -> selectedLiveRecipe?.settings?.yieldGrams ?: ShotRecipeSettings.DEFAULT_TARGET_GRAMS
         }
-        ShotRecipeSettings.forRecipe(preferredDoseGrams, target)
+        val base = ShotRecipeSettings.forRecipe(preferredDoseGrams, target)
+        selectedProfile?.let { base.copy(ratio = it.intendedRatio) } ?: base
     }
     var settings by remember(selectedProfile?.id, selectedLiveRecipe?.id) {
         mutableStateOf(shotSettings)
@@ -293,6 +308,7 @@ internal fun RecipeDashboardContent(
                             onStopLiveRecipe = onStopLiveRecipe,
                             onBackToLibrary = onBackToLibrary,
                             settings = settings,
+                            snackbarState = snackbarState,
                             onSettingsChange = {
                                 val doseChanged = settings.doseGrams != it.doseGrams
                                 settings = it
@@ -318,7 +334,7 @@ internal fun RecipeDashboardContent(
         }
         SnackbarHost(
             snackbarState,
-            Modifier.align(Alignment.BottomCenter).padding(
+            Modifier.align(Alignment.Center).padding(
                 start = 16.dp,
                 end = 16.dp,
                 bottom = phoneBottomClearance,
@@ -432,6 +448,7 @@ private fun BrewSetupPage(
     onStopLiveRecipe: () -> Unit,
     onBackToLibrary: () -> Unit,
     settings: ShotRecipeSettings,
+    snackbarState: SnackbarHostState,
     onSettingsChange: (ShotRecipeSettings) -> Unit,
     chart: BrewChartModel,
     onProfileListEvent: (ProfileListEvent) -> Unit,
@@ -460,6 +477,26 @@ private fun BrewSetupPage(
     }
     val appCutoffNeeded = hasWeightSource &&
         (settings.stopAtYield || scaleConnected || state.device.smartScaleConnected)
+    val stopTargetGrams = when {
+        appCutoffNeeded || liveRecipe != null -> settings.targetGrams
+        else -> nativeTargetGrams
+    }
+    val currentWeightGrams = when {
+        liveRecipe != null -> liveScaleWeightGrams
+        scaleConnected -> state.brew.scaleSamples.lastOrNull { it.decoded }?.weightGrams
+        nativeScaleReady -> state.device.weightGrams
+        else -> null
+    }
+    var stopWarningShown by remember(state.brew.startedAt, liveRecipe?.id) { mutableStateOf(false) }
+    val stopForWeightMessage = stringResource(Res.string.dashboard_stopping_for_weight)
+    androidx.compose.runtime.LaunchedEffect(active, currentWeightGrams, stopTargetGrams) {
+        val target = stopTargetGrams ?: return@LaunchedEffect
+        val weight = currentWeightGrams ?: return@LaunchedEffect
+        if (active && !stopWarningShown && target > 0f && weight >= target - STOP_WEIGHT_WARNING_LEAD_GRAMS && weight < target) {
+            stopWarningShown = true
+            snackbarState.showSnackbar(stopForWeightMessage, duration = SnackbarDuration.Short)
+        }
+    }
     val showFooter = state.brew.startedAt != null || state.brew.historyId != null || active
     val blocker = when {
         active -> null
@@ -481,6 +518,7 @@ private fun BrewSetupPage(
             compact = expanded,
             grindValue = state.grindDraft,
             onGrindChange = { onEvent(DeviceDashboardEvent.GrindDraftChanged(it)) },
+            onGrindSave = { onEvent(DeviceDashboardEvent.GrindSettingChanged(it)) },
             showGrind = !active && state.brew.historyId == null && state.brew.startedAt == null,
             onChange = onSettingsChange,
             modifier = Modifier.fillMaxWidth())
@@ -787,10 +825,25 @@ private fun HistoricalRecipeDetails(
     onEvent: (DeviceDashboardEvent) -> Unit,
     onProfileListEvent: (ProfileListEvent) -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val brew = state.brew
     val id = brew.historyId ?: return
-    var grind by remember(id) { mutableStateOf(brew.grindSetting.orEmpty()) }
-    var grindSaved by remember(id) { mutableStateOf(false) }
+    val grindFieldState = rememberTextFieldState(initialText = brew.grindSetting.orEmpty())
+    var lastSavedGrind by remember(id) { mutableStateOf(brew.grindSetting.orEmpty()) }
+    LaunchedEffect(id, brew.grindSetting) {
+        val saved = brew.grindSetting.orEmpty()
+        if (grindFieldState.text.toString() != saved) grindFieldState.edit { replace(0, length, saved) }
+    }
+    val saveGrind = {
+        val value = grindFieldState.text.toString().trim().takeIf(String::isNotEmpty)
+        val comparableValue = value.orEmpty()
+        if (comparableValue != lastSavedGrind) {
+            onEvent(DeviceDashboardEvent.GrindSettingChanged(grindFieldState.text.toString()))
+            onProfileListEvent(ProfileListEvent.HistoryGrindSettingChanged(id.toString(), value))
+            lastSavedGrind = comparableValue
+        }
+    }
     Column(Modifier.fillMaxWidth().padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(stringResource(Res.string.dashboard_parameters), style = MaterialTheme.typography.titleSmall)
         HorizontalDivider()
@@ -801,19 +854,40 @@ private fun HistoricalRecipeDetails(
         SettingAdjuster(stringResource(Res.string.dashboard_dose), dose?.let { "${it.toOneDecimal()} g" } ?: "—", false, {}, {})
         SettingAdjuster(stringResource(Res.string.dashboard_ratio), ratio?.let { "1:${it.toOneDecimal()}" } ?: "—", false, {}, {})
         SettingAdjuster(stringResource(Res.string.dashboard_reference_yield), target?.let { "${it.toOneDecimal()} g" } ?: "—", false, {}, {})
-        OutlinedTextField(value = grind, onValueChange = { grind = it; grindSaved = false },
-            label = { Text(stringResource(Res.string.dashboard_grind)) },
-            trailingIcon = { if (grind.isBlank()) Text("—", color = MaterialTheme.colorScheme.onSurfaceVariant) },
-            singleLine = true, modifier = Modifier.fillMaxWidth())
-        TextButton(onClick = {
-            onEvent(DeviceDashboardEvent.GrindSettingChanged(grind))
-            onProfileListEvent(ProfileListEvent.HistoryGrindSettingChanged(id.toString(), grind.trim().takeIf(String::isNotEmpty)))
-            grindSaved = true
-        }, enabled = grind.trim() != brew.grindSetting.orEmpty()) {
-            Text(stringResource(Res.string.dashboard_history_save_grind))
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 44.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                stringResource(Res.string.dashboard_grind),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            OutlinedTextField(
+                state = grindFieldState,
+                lineLimits = TextFieldLineLimits.SingleLine,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                onKeyboardAction = {
+                    saveGrind()
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                shape = MaterialTheme.shapes.small,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                ),
+                modifier = Modifier.weight(1.2f).height(44.dp).onFocusChanged {
+                    if (!it.isFocused) saveGrind()
+                },
+            )
         }
-        if (grindSaved) Text(stringResource(Res.string.dashboard_history_grind_saved),
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
         Text(stringResource(Res.string.profile_editor_details_description), style = MaterialTheme.typography.titleSmall)
         RecipeDescription(brew.description)
         (brew.phaseProgram as? BrewProgram.Phases)?.phases.orEmpty().forEachIndexed { index, phase ->
@@ -976,10 +1050,24 @@ private fun DoseRatioControls(
     compact: Boolean,
     grindValue: String,
     onGrindChange: (String) -> Unit,
+    onGrindSave: (String) -> Unit,
     showGrind: Boolean,
     onChange: (ShotRecipeSettings) -> Unit,
     modifier: Modifier,
 ) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val grindFieldState = rememberTextFieldState(initialText = grindValue)
+    LaunchedEffect(grindValue) {
+        if (grindFieldState.text.toString() != grindValue) {
+            grindFieldState.edit { replace(0, length, grindValue) }
+        }
+    }
+    LaunchedEffect(grindFieldState, onGrindChange) {
+        snapshotFlow { grindFieldState.text.toString() }
+            .distinctUntilChanged()
+            .collect(onGrindChange)
+    }
     Card(modifier, colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(stringResource(Res.string.dashboard_parameters), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(6.dp))
@@ -1004,35 +1092,45 @@ private fun DoseRatioControls(
                 "${referenceGrams.toOneDecimal()} g", editable,
                 onMinus = { onChange(settings.changeTarget(-1f)) }, onPlus = { onChange(settings.changeTarget(1f)) })
             if (showGrind) {
-                if (compact) {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            stringResource(Res.string.dashboard_grind),
-                            Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                        )
-                        OutlinedTextField(
-                            value = grindValue,
-                            onValueChange = onGrindChange,
-                            placeholder = { Text("—", style = MaterialTheme.typography.bodySmall) },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.width(112.dp).heightIn(min = 48.dp, max = 56.dp),
-                        )
-                    }
-                } else {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        stringResource(Res.string.dashboard_grind),
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     OutlinedTextField(
-                        value = grindValue,
-                        onValueChange = onGrindChange,
-                        label = { Text(stringResource(Res.string.dashboard_grind)) },
-                        singleLine = true,
+                        state = grindFieldState,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                        onKeyboardAction = {
+                            val currentValue = grindFieldState.text.toString()
+                            onGrindChange(currentValue)
+                            onGrindSave(currentValue)
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        shape = MaterialTheme.shapes.small,
                         textStyle = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                        modifier = Modifier.weight(1.2f).height(44.dp).onFocusChanged {
+                            if (!it.isFocused) {
+                                val currentValue = grindFieldState.text.toString()
+                                onGrindChange(currentValue)
+                                onGrindSave(currentValue)
+                            }
+                        },
                     )
                 }
             }
@@ -1113,8 +1211,6 @@ private fun liveRecipeChartModel(
                 receivedAtEpochMillis = sample.scaleReceivedAt?.toEpochMilliseconds() ?: 0L,
                 weightGrams = it,
                 reportedFlowGramsPerSecond = sample.reportedCupFlowGramsPerSecond,
-                derivedFlowGramsPerSecond = sample.derivedCupFlowGramsPerSecond,
-                smoothedFlowGramsPerSecond = sample.derivedCupFlowGramsPerSecond,
                 rawPacketHex = "",
                 decoded = true,
             )
@@ -1135,4 +1231,5 @@ private fun Float.toOneDecimal() = ((kotlin.math.round(this * 10f) / 10f).let { 
 
 private const val LibraryPage = 0
 private const val BrewPage = 1
+private const val STOP_WEIGHT_WARNING_LEAD_GRAMS = 3f
 private val PhoneStandClearance = 24.dp

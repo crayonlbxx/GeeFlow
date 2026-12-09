@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
@@ -183,7 +184,11 @@ internal fun GeeFlowScaffoldFrame(
                     }
                 }
             },
-            snackbarHost = snackbarHost,
+            snackbarHost = {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    snackbarHost()
+                }
+            },
             floatingActionButton = floatingActionButton,
             floatingActionButtonPosition = floatingActionButtonPosition,
             bottomBar = bottomBar,

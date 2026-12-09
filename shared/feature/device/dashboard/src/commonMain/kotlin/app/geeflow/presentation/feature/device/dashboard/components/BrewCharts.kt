@@ -24,13 +24,11 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,7 +43,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.geeflow.data.user.model.FlowChartRange
 import app.geeflow.data.brew.model.BrewScaleSample
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardViewState.DashboardChartType
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardViewState.DashboardChartType.FlowRate
@@ -53,22 +50,22 @@ import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardVie
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardViewState.DashboardChartType.Volume
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardViewState.DashboardChartType.Weight
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardViewState.DashboardChartType.WeightRate
+import app.geeflow.presentation.feature.device.dashboard.model.ChartData
 import app.geeflow.presentation.feature.device.dashboard.model.hasRecordedNativeCupFlow
 import app.geeflow.presentation.feature.device.dashboard.model.BrewChartModel
 import app.geeflow.presentation.feature.device.dashboard.model.ChartPhaseBoundary
 import app.geeflow.presentation.feature.device.dashboard.model.liveChartTimeHorizon
-import app.geeflow.presentation.feature.device.dashboard.model.oneSecondScaleFlowSeries
 import app.geeflow.ui.text.ClearText
 import app.geeflow.ui.text.clearText
 import app.geeflow.ui.theme.GeeFlowTheme
 import app.geeflow.ui.theme.disabled
 import com.patrykandpatrick.vico.compose.cartesian.CartesianChartHost
 import com.patrykandpatrick.vico.compose.cartesian.Zoom
-import com.patrykandpatrick.vico.compose.cartesian.Scroll
 import com.patrykandpatrick.vico.compose.cartesian.axis.BaseAxis
 import com.patrykandpatrick.vico.compose.cartesian.axis.HorizontalAxis
 import com.patrykandpatrick.vico.compose.cartesian.axis.VerticalAxis
 import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisGuidelineComponent
+import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisLineComponent
 import com.patrykandpatrick.vico.compose.cartesian.axis.rememberAxisLabelComponent
 import com.patrykandpatrick.vico.compose.cartesian.data.CartesianChartModelProducer
 import com.patrykandpatrick.vico.compose.cartesian.data.CartesianLayerRangeProvider
@@ -94,9 +91,7 @@ import geeflow.shared.core.ui.generated.resources.unit_grams_per_second
 import geeflow.shared.core.ui.generated.resources.unit_milliliters
 import geeflow.shared.core.ui.generated.resources.unit_milliliters_per_second
 import geeflow.shared.feature.device.dashboard.generated.resources.Res
-import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_actual
 import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_cup_flow_chart
-import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_flow_range_exceeded
 import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_pressure_chart
 import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_phase_planned
 import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_phase_reached
@@ -105,10 +100,8 @@ import geeflow.shared.feature.device.dashboard.generated.resources.device_dashbo
 import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_weight_relative_chart
 import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_water_flow_chart
 import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_bookoo_reported_flow
-import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_scale_smoothed_flow
 import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_bookoo_weight
 import org.jetbrains.compose.resources.stringResource
-import kotlinx.coroutines.launch
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.pow
@@ -122,7 +115,6 @@ private data class BrewChartSeries(
     val emphasized: Boolean = false,
     val label: String? = null,
     val xValues: List<Double>? = null,
-    val decimalValues: Boolean = false,
 )
 
 private data class TargetBrewData(
@@ -150,11 +142,13 @@ internal fun BrewCharts(
 ) {
     BoxWithConstraints(modifier) {
         val compact = maxWidth < 600.dp
+        val timeTickCount = if (maxWidth < 500.dp) PhoneTimeDivisions else TabletTimeDivisions
         BrewChartsContent(
             model = model,
             visibleCharts = visibleCharts,
             combined = forceCombined ?: (combinedOnPhone && compact),
             scrollPanels = scrollPanels,
+            timeTickCount = timeTickCount,
         )
     }
 }
@@ -166,35 +160,67 @@ private fun BrewChartsContent(
     visibleCharts: Set<DashboardChartType>,
     combined: Boolean,
     scrollPanels: Boolean,
+    timeTickCount: Int,
 ) {
     // A shared viewport keeps the tablet's vertically stacked metric panels on the same time window.
-    val scrollState = rememberVicoScrollState(scrollEnabled = true)
+    val scrollState = rememberVicoScrollState(scrollEnabled = model.liveTimeline && !model.fitToMeasurements)
+    val fitZoom = if (model.liveTimeline && !model.fitToMeasurements) Zoom.fixed(1f) else Zoom.Content
     val zoomState = rememberVicoZoomState(
-        zoomEnabled = true,
-        initialZoom = Zoom.Content,
-        minZoom = Zoom.Content,
-        maxZoom = Zoom.max(Zoom.fixed(4f), Zoom.Content),
+        zoomEnabled = false,
+        initialZoom = fitZoom,
+        minZoom = fitZoom,
+        maxZoom = fitZoom,
     )
-    val chartFlowRange = FlowChartRange.TWELVE
-    val measurements = model.measurements.entries.sortedBy { it.key }
+    // A machine can emit one shutdown sample at the stop time with every telemetry
+    // value reset to zero. Keep it in persisted history, but don't draw that false
+    // plunge at the end of a completed shot.
+    val measurementEntries = model.measurements.entries.sortedBy { it.key }
+    val measurements = if (
+        model.fitToMeasurements && measurementEntries.size > 1 && measurementEntries.last().value.isZeroSample()
+    ) {
+        measurementEntries.dropLast(1)
+    } else {
+        measurementEntries
+    }
     val xValues = measurements.map { it.key.toDouble() }
     val points = measurements.map { it.value }
     val nativeCupFlow = if (hasRecordedNativeCupFlow(points)) points.map { it.weightPerSecond } else emptyList()
-    val scaleMeasurements = model.scaleMeasurements.filter { it.decoded }.sortedBy { it.elapsedMillis }
+    val decodedScaleMeasurements = model.scaleMeasurements.filter { it.decoded }.sortedBy { it.elapsedMillis }
+    val scaleMeasurements = if (
+        model.fitToMeasurements && decodedScaleMeasurements.size > 1 &&
+        decodedScaleMeasurements.last().let { sample ->
+            sample.reportedFlowGramsPerSecond == 0f
+        }
+    ) {
+        decodedScaleMeasurements.dropLast(1)
+    } else {
+        decodedScaleMeasurements
+    }
     val scaleXValues = scaleMeasurements.map { it.elapsedMillis / 1000.0 }
     val targetEntries = model.targets.entries.sortedBy { it.key }
+    val plottedTargetEnd = targetEntries
+        .filter { (_, target) ->
+            (Pressure in visibleCharts && target.pressure > 0f) ||
+                (FlowRate in visibleCharts && target.volumePerSecond > 0f) ||
+                (WeightRate in visibleCharts && target.weightPerSecond > 0f) ||
+                (Volume in visibleCharts && target.volume > 0f) ||
+                (Weight in visibleCharts && target.weight > 0f)
+        }
+        .maxOfOrNull { it.key.toDouble() } ?: 0.0
     val boundaries = model.boundaries
     val measuredEnd = maxOf(xValues.maxOrNull() ?: 0.0, scaleXValues.maxOrNull() ?: 0.0)
-    val maxX = if (model.liveTimeline) {
-        liveChartTimeHorizon(measuredEnd)
-    } else if (model.fitToMeasurements) {
+    val maxX = if (model.fitToMeasurements) {
+        // Keep the domain at the actual stop time. Regular labels stay on their
+        // 1s+ tick interval, with the final partial interval ending at the brew stop.
         (model.shotEndSeconds?.takeIf { it > 0.0 } ?: measuredEnd).coerceAtLeast(0.001)
+    } else if (model.liveTimeline) {
+        liveChartTimeHorizon(measuredEnd)
     } else {
+        // Empty previews should not reserve chart width for unplotted future phase boundaries.
         maxOf(
             xValues.maxOrNull() ?: 0.0,
             scaleXValues.maxOrNull() ?: 0.0,
-            targetEntries.maxOfOrNull { it.key.toDouble() } ?: 0.0,
-            boundaries.maxOfOrNull { it.seconds } ?: 0.0,
+            plottedTargetEnd,
             MinChartX,
         ) + ChartXPadding
     }
@@ -205,7 +231,6 @@ private fun BrewChartsContent(
     val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val cupFlowColor = BrewChartPalette.CupFlow
     val reportedFlowColor = BrewChartPalette.CupFlow.copy(alpha = 0.9f)
-    val derivedFlowColor = BrewChartPalette.CupFlow.copy(alpha = 0.65f)
     val bookooWeightColor = BrewChartPalette.Weight
     val volumeColor = if (isDarkSurface) Color(0xFFFF9AAE) else Color(0xFFB83F58)
 
@@ -233,7 +258,6 @@ private fun BrewChartsContent(
     val unitMl = stringResource(CoreRes.string.unit_milliliters)
     val unitGrams = stringResource(CoreRes.string.unit_grams)
     val bookooReportedLabel = stringResource(Res.string.device_dashboard_bookoo_reported_flow)
-    val bookooDerivedLabel = stringResource(Res.string.device_dashboard_scale_smoothed_flow)
     val bookooWeightLabel = stringResource(Res.string.device_dashboard_bookoo_weight)
     val pressureTarget = targetEntries.takeIf { entries -> entries.any { it.value.pressure > 0f } }?.let { entries ->
         TargetBrewData(
@@ -251,20 +275,6 @@ private fun BrewChartsContent(
             unit = unitMlPerSecond,
         )
     }
-    val maxFlow = maxOf(
-        points.maxOfOrNull { it.volumePerSecond.toDouble() } ?: 0.0,
-        targetEntries.maxOfOrNull { it.value.volumePerSecond.toDouble() } ?: 0.0,
-    )
-    val flowOverflow = if (maxFlow > chartFlowRange.maxMillilitersPerSecond) {
-        stringResource(
-            Res.string.device_dashboard_flow_range_exceeded,
-            maxFlow.formatOneDecimal(),
-            chartFlowRange.maxMillilitersPerSecond,
-        )
-    } else {
-        null
-    }
-
     val cupTarget = targetEntries.takeIf { entries -> entries.any { it.value.weightPerSecond > 0f } }?.let { entries ->
         TargetBrewData(
             entries.map { it.key.toDouble() },
@@ -290,46 +300,30 @@ private fun BrewChartsContent(
         )
     }
 
-    // Series are normalized to a shared 0–12 scale; markers retain the raw values and units.
-    fun relativeValue(value: Number, maximum: Double) = value.toDouble() / maximum * UnifiedChartMax
-    fun relativeTarget(target: TargetBrewData?, maximum: Double) = target?.copy(
-        tY = target.tY.map { relativeValue(it, maximum) },
-    )
+    // All chart values share a fixed 0–10 range; values above 10 are clipped.
     fun toCombinedSeries(
         label: String,
         values: List<Number>,
         color: Color,
         unit: String,
-        maximum: Double,
         target: TargetBrewData?,
         emphasized: Boolean = false,
     ) = CombinedBrewChartSeries(
         label = label,
         actual = BrewChartSeries(
-            yValues = values.map { relativeValue(it, maximum) },
+            yValues = values,
             color = color,
             unit = unit,
             markerYValues = values,
             emphasized = emphasized,
             label = label,
         ),
-        target = relativeTarget(target, maximum)?.copy(color = color),
+        target = target?.copy(color = color),
     )
 
-    val pressureMaximum = UnifiedChartMax
-    val combinedFlowOverflow = if (maxFlow > UnifiedChartMax) {
-        stringResource(
-            Res.string.device_dashboard_flow_range_exceeded,
-            maxFlow.formatOneDecimal(),
-            UnifiedChartMax.toInt(),
-        )
-    } else {
-        null
-    }
     val reportedScaleFlows = scaleMeasurements.mapNotNull { sample ->
         sample.reportedFlowGramsPerSecond?.let { sample to it }
     }
-    val derivedScaleFlows = oneSecondScaleFlowSeries(scaleMeasurements)
     val bookooWeights = scaleMeasurements.mapNotNull { sample -> sample.weightGrams?.let { sample to it } }
     val reportedFlowSeries = BrewChartSeries(
         yValues = reportedScaleFlows.map { it.second },
@@ -338,16 +332,6 @@ private fun BrewChartsContent(
         markerYValues = reportedScaleFlows.map { it.second },
         label = bookooReportedLabel,
         xValues = reportedScaleFlows.map { it.first.elapsedMillis / 1000.0 },
-        decimalValues = true,
-    )
-    val derivedFlowSeries = BrewChartSeries(
-        yValues = derivedScaleFlows.map { it.second },
-        color = derivedFlowColor,
-        unit = unitGramsPerSecond,
-        markerYValues = derivedScaleFlows.map { it.second },
-        label = bookooDerivedLabel,
-        xValues = derivedScaleFlows.map { it.first.elapsedMillis / 1000.0 },
-        decimalValues = true,
     )
     val bookooWeightSeries = BrewChartSeries(
         yValues = bookooWeights.map { it.second },
@@ -356,34 +340,6 @@ private fun BrewChartsContent(
         markerYValues = bookooWeights.map { it.second },
         label = bookooWeightLabel,
         xValues = bookooWeights.map { it.first.elapsedMillis / 1000.0 },
-        decimalValues = true,
-    )
-    val flowAxisMaximum = maxOf(
-        FlowChartRange.FOUR.maxMillilitersPerSecond.toDouble(),
-        points.maxOfOrNull { it.volumePerSecond.toDouble() } ?: 0.0,
-        targetEntries.maxOfOrNull { it.value.volumePerSecond.toDouble() } ?: 0.0,
-        points.maxOfOrNull { it.weightPerSecond.toDouble() } ?: 0.0,
-        reportedScaleFlows.maxOfOrNull { it.second.toDouble() } ?: 0.0,
-        derivedScaleFlows.maxOfOrNull { it.second.toDouble() } ?: 0.0,
-        targetEntries.maxOfOrNull { it.value.weightPerSecond.toDouble() } ?: 0.0,
-    )
-    val cupFlowMaximum = maxOf(
-        12.0,
-        points.maxOfOrNull { it.weightPerSecond.toDouble() } ?: 0.0,
-        reportedScaleFlows.maxOfOrNull { it.second.toDouble() } ?: 0.0,
-        derivedScaleFlows.maxOfOrNull { it.second.toDouble() } ?: 0.0,
-        targetEntries.maxOfOrNull { it.value.weightPerSecond.toDouble() } ?: 0.0,
-    )
-    val volumeMaximum = maxOf(
-        40.0,
-        points.maxOfOrNull { it.volume.toDouble() } ?: 0.0,
-        targetEntries.maxOfOrNull { it.value.volume.toDouble() } ?: 0.0,
-    )
-    val weightMaximum = maxOf(
-        40.0,
-        points.maxOfOrNull { it.weight.toDouble() } ?: 0.0,
-        bookooWeights.maxOfOrNull { it.second.toDouble() } ?: 0.0,
-        targetEntries.maxOfOrNull { it.value.weight.toDouble() } ?: 0.0,
     )
     val pressureTitle = stringResource(Res.string.device_dashboard_pressure_chart)
     val flowTitle = stringResource(Res.string.device_dashboard_water_flow_chart)
@@ -395,68 +351,49 @@ private fun BrewChartsContent(
         if (showPressure) add(
             toCombinedSeries(
                 pressureTitle,
-                points.map { it.pressure }, pressureColor, unitBar, pressureMaximum, pressureTarget,
+                points.map { it.pressure }, pressureColor, unitBar, pressureTarget,
                 emphasized = true,
             ),
         )
         if (showFlow) add(
             toCombinedSeries(
                 flowTitle,
-                points.map { it.volumePerSecond }, waterColor, unitMlPerSecond, flowAxisMaximum, flowTarget,
+                points.map { it.volumePerSecond }, waterColor, unitMlPerSecond, flowTarget,
                 emphasized = true,
             ),
         )
         if (showCupFlow) add(
             toCombinedSeries(
                 cupFlowTitle,
-                nativeCupFlow, cupFlowColor, unitGramsPerSecond, flowAxisMaximum, cupTarget,
+                nativeCupFlow, cupFlowColor, unitGramsPerSecond, cupTarget,
             ),
         )
         if (showCupFlow && reportedFlowSeries.yValues.isNotEmpty()) add(
             CombinedBrewChartSeries(
                 bookooReportedLabel,
-                reportedFlowSeries.copy(yValues = reportedFlowSeries.yValues.map { relativeValue(it, flowAxisMaximum) }),
-                null,
-            ),
-        )
-        if (showCupFlow && derivedFlowSeries.yValues.isNotEmpty()) add(
-            CombinedBrewChartSeries(
-                bookooDerivedLabel,
-                derivedFlowSeries.copy(yValues = derivedFlowSeries.yValues.map { relativeValue(it, flowAxisMaximum) }),
+                reportedFlowSeries,
                 null,
             ),
         )
         if (showVolume) add(
             toCombinedSeries(
                 relativeVolumeTitle,
-                points.map { it.volume }, volumeColor, unitMl, volumeMaximum, volumeTarget,
+                points.map { it.volume }, volumeColor, unitMl, volumeTarget,
             ),
         )
         if (showWeight) add(
             toCombinedSeries(
                 relativeWeightTitle,
-                points.map { it.weight }, weightColor, unitGrams, weightMaximum, weightTarget,
+                points.map { it.weight }, weightColor, unitGrams, weightTarget,
             ),
         )
         if (showWeight && bookooWeightSeries.yValues.isNotEmpty()) add(
             CombinedBrewChartSeries(
                 bookooWeightLabel,
-                bookooWeightSeries.copy(yValues = bookooWeightSeries.yValues.map { relativeValue(it, weightMaximum) }),
+                bookooWeightSeries,
                 null,
             ),
         )
-    }
-
-    fun CombinedBrewChartSeries.legendLabel(): String {
-        val cleanLabel = label
-            .removeSuffix(" (relative)")
-            .removeSuffix("（相对）")
-        val unitSuffix = "(${actual.unit})"
-        return if (cleanLabel.endsWith(unitSuffix, ignoreCase = true)) {
-            cleanLabel
-        } else {
-            "$cleanLabel $unitSuffix"
-        }
     }
 
     @Composable
@@ -466,12 +403,10 @@ private fun BrewChartsContent(
         target: TargetBrewData?,
         yMax: Double,
         yStep: Double,
-        overflow: String? = null,
         additionalActual: List<BrewChartSeries> = emptyList(),
         modifier: Modifier,
     ) {
         ChartPanel(
-            overflow = overflow,
             modifier = modifier,
         ) { chartModifier ->
             BrewDataChart(
@@ -485,9 +420,9 @@ private fun BrewChartsContent(
                     syncState = syncState,
                     chartId = id,
                     modifier = chartModifier,
-                    zoomEnabled = true,
                     scrollState = scrollState,
                     zoomState = zoomState,
+                    shiftExtremeLabels = model.fitToMeasurements,
                     showTimeAxis = id == listOfNotNull(
                         0.takeIf { showPressure },
                         1.takeIf { showFlow },
@@ -502,7 +437,6 @@ private fun BrewChartsContent(
                         3.takeIf { showVolume },
                         4.takeIf { showWeight }
                     ).first(),
-                    pressureGuidelines = id == 0,
                 )
         }
     }
@@ -518,30 +452,29 @@ private fun BrewChartsContent(
                     id = 0,
                     actual = BrewChartSeries(points.map { it.pressure }, pressureColor, unitBar, emphasized = true),
                     target = pressureTarget,
-                    yMax = 12.0,
-                    yStep = 2.0,
+                    yMax = UnifiedChartMax,
+                    yStep = 1.0,
                     modifier = panelModifier,
                 )
             }
             if (showFlow) {
                 panel(
                     id = 1,
-                    actual = BrewChartSeries(points.map { it.volumePerSecond }, waterColor, unitMlPerSecond, emphasized = true, decimalValues = true),
+                    actual = BrewChartSeries(points.map { it.volumePerSecond }, waterColor, unitMlPerSecond, emphasized = true),
                     target = flowTarget,
-                    yMax = chartFlowRange.maxMillilitersPerSecond.toDouble(),
-                    yStep = chartFlowRange.maxMillilitersPerSecond.toDouble() / 8.0,
-                    overflow = flowOverflow,
+                    yMax = UnifiedChartMax,
+                    yStep = 1.0,
                     modifier = panelModifier,
                 )
             }
             if (showCupFlow) {
                 panel(
                     id = 2,
-                    actual = BrewChartSeries(nativeCupFlow, cupFlowColor, unitGramsPerSecond, decimalValues = true),
+                    actual = BrewChartSeries(nativeCupFlow, cupFlowColor, unitGramsPerSecond),
                     target = cupTarget,
-                    yMax = cupFlowMaximum,
-                    yStep = 2.0,
-                    additionalActual = listOf(reportedFlowSeries, derivedFlowSeries).filter { it.yValues.isNotEmpty() },
+                    yMax = UnifiedChartMax,
+                    yStep = 1.0,
+                    additionalActual = listOf(reportedFlowSeries).filter { it.yValues.isNotEmpty() },
                     modifier = panelModifier,
                 )
             }
@@ -550,12 +483,8 @@ private fun BrewChartsContent(
                     id = 3,
                     actual = BrewChartSeries(points.map { it.volume }, volumeColor, unitMl),
                     target = volumeTarget,
-                    yMax = maxOf(
-                        40.0,
-                        points.maxOfOrNull { it.volume.toDouble() } ?: 0.0,
-                        targetEntries.maxOfOrNull { it.value.volume.toDouble() } ?: 0.0
-                    ),
-                    yStep = 10.0,
+                    yMax = UnifiedChartMax,
+                    yStep = 1.0,
                     modifier = panelModifier,
                 )
             }
@@ -564,8 +493,8 @@ private fun BrewChartsContent(
                     id = 4,
                     actual = BrewChartSeries(points.map { it.weight }, neutralColor, unitGrams),
                     target = weightTarget,
-                    yMax = weightMaximum,
-                    yStep = 10.0,
+                    yMax = UnifiedChartMax,
+                    yStep = 1.0,
                     additionalActual = listOf(bookooWeightSeries).filter { it.yValues.isNotEmpty() },
                     modifier = panelModifier,
                 )
@@ -576,7 +505,6 @@ private fun BrewChartsContent(
     @Composable
     fun combinedChart(modifier: Modifier) {
         ChartPanel(
-            overflow = combinedFlowOverflow,
             modifier = modifier,
         ) { chartModifier ->
             BrewDataChart(
@@ -584,17 +512,15 @@ private fun BrewChartsContent(
                 chartSeries = combinedMetrics.map { it.actual }.filter { it.yValues.isNotEmpty() },
                 targets = combinedMetrics.mapNotNull { it.target },
                 fixedMaxY = UnifiedChartMax,
-                yStep = 3.0,
+                yStep = 1.0,
                 maxX = maxX,
                 phaseBoundaries = boundaries,
                 syncState = syncState,
                 chartId = CombinedPhoneChartId,
                 modifier = chartModifier,
-                zoomEnabled = true,
                 scrollState = scrollState,
                 zoomState = zoomState,
                 showAreas = false,
-                flowAxisMaximum = flowAxisMaximum,
             )
         }
     }
@@ -610,10 +536,10 @@ private fun BrewChartsContent(
             combinedMetrics.forEach { series ->
                 val actualTimes = series.actual.xValues ?: xValues
                 if (actualTimes.size > 1 && series.actual.yValues.size > 1) {
-                    LegendItem("${series.legendLabel().replace(" (${series.actual.unit})", "")} · ${stringResource(Res.string.device_dashboard_actual)}", series.actual.color, false)
+                    LegendItem(series.label, series.actual.color, false)
                 }
                 series.target?.let { target ->
-                    LegendItem("${series.legendLabel().replace(" (${series.actual.unit})", "")} · ${clearText(ClearText.Target)}", target.color, true)
+                    LegendItem("${series.label} · ${clearText(ClearText.Target)}", target.color, true)
                 }
             }
         }
@@ -622,10 +548,6 @@ private fun BrewChartsContent(
     Column(Modifier.fillMaxSize()) {
         sharedLegend()
         if (combined) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("ml/s · g/s", style = MaterialTheme.typography.labelSmall, color = BrewChartPalette.WaterFlow)
-                Text("bar", style = MaterialTheme.typography.labelSmall, color = BrewChartPalette.Pressure)
-            }
             combinedChart(Modifier.weight(1f).fillMaxWidth())
         } else {
             chartContent(Modifier.weight(1f).fillMaxWidth())
@@ -636,19 +558,10 @@ private fun BrewChartsContent(
 @Composable
 private fun ChartPanel(
     modifier: Modifier = Modifier,
-    overflow: String? = null,
     content: @Composable (Modifier) -> Unit,
 ) {
     Box(modifier.clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surface).padding(6.dp)) {
         Column(Modifier.fillMaxSize()) {
-            if (overflow != null) {
-                Text(
-                    overflow,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 1,
-                )
-            }
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 content(Modifier.fillMaxSize().clipToBounds())
             }
@@ -716,14 +629,12 @@ private fun BrewDataChart(
     syncState: BrewSyncState,
     chartId: Int,
     modifier: Modifier = Modifier,
-    zoomEnabled: Boolean = false,
     scrollState: VicoScrollState,
     zoomState: VicoZoomState,
     showAreas: Boolean = true,
+    shiftExtremeLabels: Boolean = false,
     showTimeAxis: Boolean = true,
     showPhaseLabels: Boolean = true,
-    flowAxisMaximum: Double? = null,
-    pressureGuidelines: Boolean = false,
 ) {
     if (chartSeries.isEmpty() && targets.isEmpty()) {
         Box(modifier, contentAlignment = Alignment.Center) {
@@ -781,15 +692,12 @@ private fun BrewDataChart(
         markerVisibilityListener = listener,
         syncMarkerX = syncMarkerX,
         phaseBoundaries = phaseBoundaries,
-        zoomEnabled = zoomEnabled,
         scrollState = scrollState,
         zoomState = zoomState,
         showAreas = showAreas,
+        shiftExtremeLabels = shiftExtremeLabels,
         showTimeAxis = showTimeAxis,
         showPhaseLabels = showPhaseLabels,
-        flowAxisMaximum = flowAxisMaximum,
-        pressureGuidelines = pressureGuidelines,
-        decimalYAxis = chartSeries.any { it.decimalValues },
         modifier = modifier,
     )
 }
@@ -808,20 +716,17 @@ private fun BrewChart(
     syncMarkerX: Double?,
     phaseBoundaries: List<ChartPhaseBoundary>,
     modifier: Modifier = Modifier,
-    zoomEnabled: Boolean = false,
     scrollState: VicoScrollState,
     zoomState: VicoZoomState,
     showAreas: Boolean = true,
+    shiftExtremeLabels: Boolean = false,
     showTimeAxis: Boolean = true,
     showPhaseLabels: Boolean = true,
-    flowAxisMaximum: Double? = null,
-    pressureGuidelines: Boolean = false,
-    decimalYAxis: Boolean = false,
 ) {
     BoxWithConstraints(modifier) {
         val tickCount = if (maxWidth < 500.dp) PhoneTimeDivisions else TabletTimeDivisions
         if (colors.isEmpty() && targetColors.isEmpty()) return@BoxWithConstraints
-        val scope = rememberCoroutineScope()
+        val axisNumberColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color.White else Color.Black
         val phaseDecoration = brewPhaseDecoration(phaseBoundaries, showPhaseLabels)
         val syncDecoration = rememberBrewSyncDecoration(marker, syncMarkerX)
         Box(Modifier.fillMaxSize()) {
@@ -866,53 +771,33 @@ private fun BrewChart(
                     label = rememberAxisLabelComponent(
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 14.sp,
-                            color = if (flowAxisMaximum != null) BrewChartPalette.WaterFlow else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = axisNumberColor
                         )
+                    ),
+                    line = rememberAxisLineComponent(
+                        fill = Fill(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)),
+                        thickness = 1.5.dp,
+                    ),
+                    tickLength = 2.dp,
+                    itemPlacer = VerticalAxis.ItemPlacer.step(step = { yStep }),
+                    valueFormatter = { _, value, _ -> value.formatAxisValue() },
+                    guideline = rememberAxisGuidelineComponent(
+                        fill = Fill(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
+                        shape = RectangleShape,
+                    ),
+                ),
+                endAxis = VerticalAxis.rememberEnd(
+                    size = BaseAxis.Size.Fixed(34.dp),
+                    tick = null,
+                    label = rememberAxisLabelComponent(
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, color = axisNumberColor),
                     ),
                     line = null,
                     tickLength = 2.dp,
-                    itemPlacer = VerticalAxis.ItemPlacer.step(step = {
-                        when {
-                            flowAxisMaximum != null -> 3.0
-                            pressureGuidelines -> 1.0
-                            else -> yStep
-                        }
-                    }),
-                    valueFormatter = { _, value, _ ->
-                        if (pressureGuidelines && value % 2.0 != 0.0) HiddenAxisLabel
-                        else if (flowAxisMaximum != null) (value / UnifiedChartMax * flowAxisMaximum).formatAxisValue()
-                        else if (decimalYAxis) value.formatOneDecimal()
-                        else if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
-                    },
-                    guideline = rememberAxisGuidelineComponent(
-                        fill = Fill(MaterialTheme.colorScheme.onSurface.copy(alpha = if (pressureGuidelines) 0.08f else 0.14f)),
-                        shape = if (pressureGuidelines) RectangleShape
-                        else DashedShape(CircleShape, dashLength = 2.dp, gapLength = 3.dp),
-                    ),
+                    itemPlacer = VerticalAxis.ItemPlacer.step(step = { yStep }),
+                    valueFormatter = { _, value, _ -> value.formatAxisValue() },
+                    guideline = null,
                 ),
-                endAxis = flowAxisMaximum?.let {
-                    VerticalAxis.rememberEnd(
-                        size = BaseAxis.Size.Fixed(34.dp),
-                        tick = null,
-                        label = rememberAxisLabelComponent(
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 14.sp,
-                                color = BrewChartPalette.Pressure,
-                            ),
-                        ),
-                        line = null,
-                        tickLength = 2.dp,
-                        itemPlacer = VerticalAxis.ItemPlacer.step(step = { 1.0 }),
-                        valueFormatter = { _, value, _ ->
-                            if (value % 3.0 != 0.0) HiddenAxisLabel
-                            else if (value % 1.0 == 0.0) value.toLong().toString() else value.formatOneDecimal()
-                        },
-                        guideline = rememberAxisGuidelineComponent(
-                            fill = Fill(MaterialTheme.colorScheme.onSurface.copy(alpha = PressureGuidelineAlpha)),
-                            shape = RectangleShape,
-                        ),
-                    )
-                },
                 bottomAxis = HorizontalAxis.rememberBottom(
                     line = null,
                     tick = null,
@@ -929,7 +814,8 @@ private fun BrewChart(
                     itemPlacer = HorizontalAxis.ItemPlacer.aligned(
                         spacing = { 1 },
                         shiftExtremeLines = true,
-                        addExtremeLabelPadding = true
+                        addExtremeLabelPadding = true,
+                        shiftExtremeLabels = shiftExtremeLabels,
                     ),
                     valueFormatter = { _, value, _ ->
                         val seconds = if (value % 1.0 == 0.0) value.toLong().toString() else value.formatOneDecimal()
@@ -948,17 +834,6 @@ private fun BrewChart(
             modifier = Modifier.fillMaxSize().padding(bottom = TimeAxisBottomClearance),
             scrollState = scrollState,
         )
-            if (zoomEnabled) {
-                TextButton(
-                    onClick = {
-                        scope.launch {
-                            zoomState.animateZoom(Zoom.Content)
-                            scrollState.scroll(Scroll.Absolute.Start)
-                        }
-                    },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 4.dp),
-                ) { Text("Fit") }
-            }
         }
 }
 }
@@ -982,25 +857,27 @@ private fun getXStep(maxValue: Double, targetStepCount: Int = 10): Double {
         normalizedStep <= StepNiceHigh -> StepNice5
         else -> StepNiceMax
     }
-    return niceMultiplier * magnitude
+    return maxOf(niceMultiplier * magnitude, MinTimeTickSeconds)
 }
 
 private fun Double.formatOneDecimal() = ((this * DecimalPrecision).toInt() / DecimalPrecision).toString()
+
+private fun ChartData.isZeroSample() =
+    pressure == 0f && weightPerSecond == 0f && volumePerSecond == 0f
 
 private fun Double.formatAxisValue() =
     if (this % 1.0 == 0.0) toLong().toString() else formatOneDecimal()
 
 private const val TargetLineAlpha = 0.34f
-private const val PressureGuidelineAlpha = 0.08f
-private const val HiddenAxisLabel = "\u200B"
 private const val TargetLineThickness = 1f
 private const val SecondaryLineThickness = 1.1f
 private const val PrimaryLineThickness = 2.2f
 private const val DecimalPrecision = 10.0
+private const val MinTimeTickSeconds = 1.0
 
 private const val ChartAreaAlpha = 0.18f
 private const val ActualBoundaryAlpha = 0.72f
-private const val UnifiedChartMax = 12.0
+private const val UnifiedChartMax = 10.0
 private const val CombinedPhoneChartId = 5
 
 private const val PhoneTimeDivisions = 4

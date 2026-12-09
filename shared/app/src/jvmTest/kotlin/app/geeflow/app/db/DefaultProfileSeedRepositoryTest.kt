@@ -49,16 +49,10 @@ class DefaultProfileSeedRepositoryTest {
             val firstRead = repository.getBrewProfilesForUser(1)
             val expectedNames = setOf(
                 "My custom profile",
-                "Classic 9 Bar + Preinfusion (No Scale)",
-                "Adaptive v2 (LITA, No Scale)",
-                "Damian's LRv2 (LITA, No Scale)",
-                "LRv3-inspired 9 Bar Taper (No Scale)",
-                "Hendon 6 Bar Decline (No Scale)",
+                "Adaptive v2 - med/light",
             )
             assertEquals(expectedNames, firstRead.map { it.name }.toSet())
-            val taper = assertNotNull(firstRead.singleOrNull { it.name == "LRv3-inspired 9 Bar Taper (No Scale)" })
-            val phases = assertIs<BrewProgram.Phases>(taper.program).phases
-            assertEquals(5.5f, (phases.last().control as PhaseControl.Pressure).bar)
+            assertNotNull(firstRead.singleOrNull { it.name == "Adaptive v2 - med/light" })
 
             repository.seedDefaultProfilesIfEmpty(1)
             assertEquals(expectedNames, repository.getBrewProfilesForUser(1).map { it.name }.toSet())
@@ -75,14 +69,14 @@ class DefaultProfileSeedRepositoryTest {
             repository.seedDefaultProfilesIfEmpty(2)
 
             val profiles = repository.getBrewProfilesForUser(2)
-            assertEquals(17, profiles.size)
+            assertEquals(15, profiles.size)
             assertEquals(
                 setOf(
-                    "Classic 9 Bar + Preinfusion (No Scale)",
-                    "Adaptive v2 (LITA, No Scale)",
-                    "Damian's LRv2 (LITA, No Scale)",
-                    "LRv3-inspired 9 Bar Taper (No Scale)",
+                    "Blooming Espresso",
+                    "Cremina",
+                    "Filter 2.0",
                     "Hendon 6 Bar Decline (No Scale)",
+                    "Classic 9 Bar + Preinfusion",
                 ),
                 profiles.take(5).map { it.name }.toSet(),
             )

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -52,6 +53,8 @@ import app.geeflow.domain.device.recipe.LiveRecipeDocument
 import app.geeflow.domain.device.recipe.LiveRecipeJson
 import app.geeflow.presentation.feature.device.dashboard.livecontrol.rememberLiveBrewServiceStarter
 import app.geeflow.presentation.feature.device.dashboard.main.ShotRecipeSettings
+import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardEvent.BrewClicked
+import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardEvent.ManualBrewClicked
 import app.geeflow.platform.ForegroundEffect
 import app.geeflow.presentation.feature.device.dashboard.components.BrewCharts
 import app.geeflow.presentation.feature.device.dashboard.components.BrewProfileSummary
@@ -81,7 +84,16 @@ import app.geeflow.ui.theme.GeeFlowScreenPreview
 import app.geeflow.ui.theme.disabled
 import geeflow.shared.core.ui.generated.resources.Res
 import geeflow.shared.core.ui.generated.resources.error_generic
+import geeflow.shared.feature.device.dashboard.generated.resources.Res as DashboardRes
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_scale_tare_failed
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_scale_tared
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_scale_zero_not_confirmed
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
+import kotlin.math.abs
 import org.jetbrains.compose.resources.getString
 import org.koin.compose.koinInject
 
@@ -162,7 +174,16 @@ internal fun DeviceDashboardScreen(
 
     RecipeDashboardContent(
         state = viewState,
-        onEvent = viewModel::handleEvent,
+        onEvent = { event ->
+            if (event is BrewClicked || event is ManualBrewClicked) {
+                coroutineScope.launch {
+                    if (!tareScaleBeforeBrew(scale, snackbarState, coroutineScope)) return@launch
+                    viewModel.handleEvent(event)
+                }
+            } else {
+                viewModel.handleEvent(event)
+            }
+        },
         profiles = profileListViewState,
         onProfileListEvent = profileListViewModel::handleEvent,
         snackbarState = snackbarState,
@@ -172,7 +193,7 @@ internal fun DeviceDashboardScreen(
         scaleConnected = scaleState.connected,
         scaleReceiving = scaleState.receiving,
         connectingScale = scaleState.connecting,
-        cupFlowGramsPerSecond = sample?.let { it.reportedCupFlowGramsPerSecond ?: it.derivedCupFlowGramsPerSecond },
+        cupFlowGramsPerSecond = sample?.reportedCupFlowGramsPerSecond,
         scaleWeightGrams = sample?.weightGrams,
         liveSamples = liveRun.samples.takeIf { sameRecipe }.orEmpty(),
         liveIssues = liveIssues,
@@ -228,9 +249,12 @@ internal fun DeviceDashboardScreen(
                         useRatio = false,
                     ),
                 )
-                liveService.startRecipe(viewState.device.id, scaleId, shotRecipe)?.let { message ->
-                    liveService.requestNotificationPermission()
-                    coroutineScope.launch { snackbarState.showSnackbar(message) }
+                coroutineScope.launch {
+                    if (!tareScaleBeforeBrew(scale, snackbarState, coroutineScope)) return@launch
+                    liveService.startRecipe(viewState.device.id, scaleId, shotRecipe)?.let { message ->
+                        liveService.requestNotificationPermission()
+                        snackbarState.showSnackbar(message)
+                    }
                 }
             }
         },
@@ -313,6 +337,52 @@ internal fun DeviceDashboardScreen(
     }
 }
 
+internal suspend fun tareScaleBeforeBrew(
+    scale: BookooScaleConnection,
+    snackbarState: SnackbarHostState,
+    coroutineScope: kotlinx.coroutines.CoroutineScope,
+): Boolean {
+    if (!scale.state.value.connected) return true
+    val previousReading = scale.state.value.reading
+    try {
+        scale.tare()
+        val confirmedState = withTimeoutOrNull(TARE_CONFIRMATION_TIMEOUT_MILLIS) {
+            scale.state.first { current ->
+                val reading = current.reading
+                current.connected && reading != null && reading !== previousReading &&
+                    abs(reading.frame.weightGrams) <= TARE_ZERO_TOLERANCE_GRAMS
+            }
+        }
+        if (confirmedState == null) {
+            val message = getString(DashboardRes.string.dashboard_scale_zero_not_confirmed)
+            coroutineScope.launch { snackbarState.showTransientSnackbar(message) }
+            return true
+        }
+        val message = getString(DashboardRes.string.dashboard_scale_tared)
+        coroutineScope.launch { snackbarState.showTransientSnackbar(message) }
+        return true
+    } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        val message = getString(DashboardRes.string.dashboard_scale_tare_failed)
+        coroutineScope.launch { snackbarState.showTransientSnackbar(message) }
+        return true
+    }
+}
+
+private const val TARE_CONFIRMATION_TIMEOUT_MILLIS = 2_000L
+private const val TARE_ZERO_TOLERANCE_GRAMS = 0.2f
+
+private suspend fun SnackbarHostState.showTransientSnackbar(message: String) {
+    try {
+        withTimeout(2_000L) {
+            showSnackbar(message, duration = SnackbarDuration.Indefinite)
+        }
+    } catch (_: TimeoutCancellationException) {
+        currentSnackbarData?.dismiss()
+    }
+}
+
 @Composable
 private fun DeviceDashboardContent(
     viewState: DeviceDashboardViewState,
@@ -386,7 +456,7 @@ private fun ExpandedDashboard(
                 )
             }
         }
-        SnackbarHost(snackbarState, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp))
+        SnackbarHost(snackbarState, Modifier.align(Alignment.Center).padding(horizontal = 16.dp))
     }
     if (detailsVisible) DashboardDetails(viewState, onEvent) { detailsVisible = false }
 }
@@ -513,7 +583,7 @@ private fun CompactDashboard(
                 }
             }
         }
-        SnackbarHost(snackbarState, Modifier.align(Alignment.BottomCenter))
+        SnackbarHost(snackbarState, Modifier.align(Alignment.Center))
     }
     if (detailsVisible) DashboardDetails(viewState, onEvent) { detailsVisible = false }
 }

@@ -42,8 +42,10 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.geeflow.data.device.BookooScaleConnection
 import app.geeflow.navigation.NavEvent
 import app.geeflow.presentation.feature.device.dashboard.livecontrol.*
+import app.geeflow.presentation.feature.device.dashboard.main.tareScaleBeforeBrew
 import app.geeflow.navigation.Navigator
 import app.geeflow.navigation.NavigatorEffect
 import app.geeflow.presentation.feature.device.dashboard.components.BrewBar
@@ -76,6 +78,7 @@ import geeflow.shared.feature.device.dashboard.generated.resources.Res
 import geeflow.shared.feature.device.dashboard.generated.resources.profile_editor_test
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
 import geeflow.shared.core.ui.generated.resources.Res as CoreRes
 
 @Composable
@@ -87,6 +90,7 @@ internal fun ProfileEditorScreen(
     val viewState by viewModel.viewState.collectAsStateWithLifecycle()
     val snackbarState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+    val scale = koinInject<BookooScaleConnection>()
     val ok = stringResource(CoreRes.string.common_ok)
 
     NavigatorEffect(navigator, viewModel.navEvent)
@@ -133,6 +137,11 @@ internal fun ProfileEditorScreen(
                             liveStarter.recipes.save(copy)
                             navigator.navigate(NavEvent.To(LiveRecipeEditorRoute(viewModel.deviceId, copy.id)))
                         }.onFailure { error -> coroutineScope.launch { snackbarState.showSnackbar(error.message ?: "Could not copy recipe") } }
+                    } else if (event == TestClicked) {
+                        coroutineScope.launch {
+                            if (!tareScaleBeforeBrew(scale, snackbarState, coroutineScope)) return@launch
+                            viewModel.handleEvent(event)
+                        }
                     } else viewModel.handleEvent(event)
                 },
             )
@@ -160,7 +169,7 @@ internal fun ProfileEditorContent(
             SnackbarHost(
                 hostState = snackbarState,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.Center)
                     .windowInsetsPadding(GeeFlowInsets.bottom),
             )
         }

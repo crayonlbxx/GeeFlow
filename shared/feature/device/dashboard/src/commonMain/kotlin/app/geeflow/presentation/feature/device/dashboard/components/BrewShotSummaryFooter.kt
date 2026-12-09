@@ -23,11 +23,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,7 +47,6 @@ import app.geeflow.presentation.feature.device.dashboard.model.HistoryTableRow
 import app.geeflow.presentation.feature.device.dashboard.profiles.ProfileListViewState
 import geeflow.shared.feature.device.dashboard.generated.resources.Res
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_history_index
-import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_history_last_sample
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_shot_date
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_decent_shot_history
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_shot_dose
@@ -161,6 +163,11 @@ private fun ShotMetadata(
 ) {
     val brew = state.brew
     val isHistory = state.brew.historyId != null
+    val historyGrind = if (isHistory) {
+        "${stringResource(Res.string.dashboard_grind)} ${brew.grindSetting?.takeIf(String::isNotBlank) ?: "—"}"
+    } else {
+        null
+    }
     if (compact) {
         Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (isHistory) {
@@ -179,6 +186,7 @@ private fun ShotMetadata(
                         brew.startedAt?.let(::formatShotDate) ?: stringResource(Res.string.dashboard_shot_date),
                         brew.name.ifBlank { null },
                         brew.doseGrams?.let { stringResource(Res.string.dashboard_shot_dose, it.oneDecimal()) },
+                        historyGrind,
                     ).joinToString(" · "),
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
@@ -198,6 +206,7 @@ private fun ShotMetadata(
                         listOfNotNull(
                             brew.name.ifBlank { null },
                             brew.doseGrams?.let { stringResource(Res.string.dashboard_shot_dose, it.oneDecimal()) },
+                            historyGrind,
                         ).joinToString(" · ").ifBlank { "—" },
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
@@ -218,7 +227,15 @@ private fun ShotMetadata(
                     },
                     label = { Text(stringResource(Res.string.dashboard_grind)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     textStyle = MaterialTheme.typography.bodyMedium,
+                    shape = MaterialTheme.shapes.small,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    ),
                     modifier = Modifier.weight(1f).heightIn(min = 52.dp),
                 )
             }
@@ -264,6 +281,9 @@ private fun ShotMetadata(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
+                historyGrind?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             if (isHistory) {
                 IconButton(
@@ -288,7 +308,15 @@ private fun ShotMetadata(
             },
             label = { Text(stringResource(Res.string.dashboard_grind)) },
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             textStyle = MaterialTheme.typography.bodyMedium,
+            shape = MaterialTheme.shapes.small,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            ),
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -309,8 +337,6 @@ private fun HistoryTable(
     val extractionLabel = stringResource(Res.string.dashboard_shot_extraction)
     Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
       Column(Modifier.width(720.dp)) {
-        Text(stringResource(Res.string.dashboard_history_last_sample), style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
         SummaryRow(headers, weights, header = true)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         HistoryTableRowContent(preinfusion, preinfusionLabel, weights)
