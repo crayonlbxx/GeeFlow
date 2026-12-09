@@ -28,7 +28,7 @@ data class RecipeEngineOutput(
 )
 
 /** Pure recipe interpreter. Sensor timestamps and the caller's clock share a monotonic origin. */
-class LiveRecipeEngine(compiled: CompiledLiveRecipe) {
+class LiveRecipeEngine(compiled: CompiledLiveRecipe, private val useWeight: Boolean = true) {
     private val recipe = compiled.document
     private val settings = recipe.settings
     private var index = 0
@@ -46,9 +46,20 @@ class LiveRecipeEngine(compiled: CompiledLiveRecipe) {
     private val machineFeedback = PressureFlowRegulator(settings.machineFlowGains, settings.basePressureBar)
     private val cupFeedback = PressureFlowRegulator(settings.cupFlowGains, settings.basePressureBar)
     private val limiterFeedback = PressureFlowRegulator(settings.machineFlowGains, settings.basePressureBar)
+    private val adaptive = AdaptiveFeedbackFlow().takeIf { recipe.usesAdaptiveFeedback }
+    private var shotStartWeight: Float? = null
+    private var shotStartVolume: Float? = null
+    private var lastShotVolume: Float? = null
+    private var actualPressure: Float? = null
+    private var actualPressureAt = 0L
     private var pressure = 0f
     private var lastTick: Long? = null
     private var ended: String? = null
+
+    fun pressureSent(pressureBar: Float, elapsedMillis: Long) {
+        actualPressure = pressureBar
+        actualPressureAt = elapsedMillis
+    }
 
     fun stop(reason: String = "user_stop") {
         ended = reason
@@ -66,8 +77,23 @@ class LiveRecipeEngine(compiled: CompiledLiveRecipe) {
         ended?.let { return RecipeEngineOutput(finish = it) }
         fun finish(reason: String): RecipeEngineOutput { stop(reason); return RecipeEngineOutput(finish = reason, events = events) }
         if (now >= settings.deadlineMillis) return finish("shot_deadline")
-        if (measurements.require(RecipeMetric.Weight, now).value >= settings.yieldGrams) return finish("global_weight")
-        settings.maximumVolumeMl?.let { if (measurements.require(RecipeMetric.Volume, now).value >= it) return finish("global_volume") }
+        val measuredPressure = if (adaptive == null) null else measurements.require(RecipeMetric.Pressure, now).value
+        if (adaptive != null) {
+            if (requireNotNull(measuredPressure) >= AdaptiveFeedbackRecipe.stopBar) return finish("pressure_limit")
+            require(measuredPressure >= 0f && measurements.require(RecipeMetric.MachineFlow, now).value >= 0f) {
+                "Invalid machine telemetry"
+            }
+        }
+        val weight = if (useWeight) measurements.require(RecipeMetric.Weight, now).value else null
+        if (shotStartWeight == null) shotStartWeight = weight
+        if (weight != null && weight >= settings.yieldGrams) return finish("global_weight")
+        settings.maximumVolumeMl?.let { maximum ->
+            val volume = measurements.require(RecipeMetric.Volume, now).value
+            val start = if (adaptive == null) 0f else shotStartVolume ?: volume.also { shotStartVolume = it }
+            if (adaptive != null && volume < (lastShotVolume ?: start)) return finish("volume_counter_reset")
+            lastShotVolume = volume
+            if (volume - start >= maximum) return finish("global_volume")
+        }
         while (index < recipe.phases.size) {
             val phase = recipe.phases[index]
             if (enteredAt == null) {
@@ -79,7 +105,7 @@ class LiveRecipeEngine(compiled: CompiledLiveRecipe) {
                     target = resolve(phase.target, phase.control.unit, now, measurements)
                     rampFrom = if (phase.rampMillis > 0) resolve(phase.rampStart, phase.control.unit, now, measurements) else target
                 }
-                resetFeedback(pressure)
+                resetFeedback(actualPressure ?: pressure)
                 events += RecipeRuntimeEvent("phase_entered", mapOf("phase_id" to phase.id, "target" to target.toString(), "ramp_start" to rampFrom.toString(), "unit" to phase.control.unit.name))
             }
             val elapsed = now - requireNotNull(enteredAt)
@@ -105,6 +131,10 @@ class LiveRecipeEngine(compiled: CompiledLiveRecipe) {
                     ConditionOperator.And -> sensorExits.isNotEmpty() && sensorExits.all(::matches)
                 })
             if (maximumReached || exits) {
+                if (phase.control == RecipeControl.FeedbackFlow && phase.flowProbe != null) {
+                    val learned = requireNotNull(adaptive).finishProbe(target) ?: return finish("flow_unlearned")
+                    events += RecipeRuntimeEvent("adaptive_flow_learned", mapOf("flow_ml_equivalent_per_s" to learned.toString()))
+                }
                 phase.captures.forEach { capture ->
                     val sample = measurements.require(capture.metric, now)
                     require(sample.value >= 0) { "Negative transition measurement ${capture.metric}" }
@@ -119,7 +149,7 @@ class LiveRecipeEngine(compiled: CompiledLiveRecipe) {
             }
             val fraction = if (phase.rampMillis == 0L) 1f else PhaseRamp(phase.rampStyle, phase.rampMillis).fraction(elapsed)
             var requested = if (phase.control == RecipeControl.Pause) 0f else rampFrom + (target - rampFrom) * fraction
-            phase.flowProbe?.let { probe ->
+            phase.flowProbe?.takeIf { phase.control == RecipeControl.MachineFlow }?.let { probe ->
                 val measuredPressure = measurements.require(RecipeMetric.Pressure, now).value
                 val flow = measurements.require(RecipeMetric.MachineFlow, now)
                 if (elapsed < probe.samplingMillis) {
@@ -134,12 +164,42 @@ class LiveRecipeEngine(compiled: CompiledLiveRecipe) {
             }
             require(requested.isFinite() && requested >= 0) { "Invalid dynamic target" }
             if (phase.control == RecipeControl.MachineFlow) require(requested <= 12f) { "Dynamic machine-flow target exceeds 12 mL/s" }
-            val ceiling = minOf(settings.pressureCeilingBar, phase.pressureLimitBar ?: settings.pressureCeilingBar)
             val constraints = mutableListOf<String>()
+            val phaseCeiling = minOf(settings.pressureCeilingBar, phase.pressureLimitBar ?: settings.pressureCeilingBar)
+            val lastCommand = actualPressure ?: pressure
+            val dt = (now - (if (adaptive != null && actualPressure != null) actualPressureAt else lastTick ?: 0L))
+                .coerceAtLeast(0) / 1_000f
+            var ceiling = phaseCeiling
+            if (measuredPressure != null) {
+                ceiling = minOf(ceiling, lastCommand + settings.pressureSlewBarPerSecond * dt)
+                if (measuredPressure >= AdaptiveFeedbackRecipe.freezeBar) {
+                    val reduction = if (measuredPressure >= AdaptiveFeedbackRecipe.ceilingBar) .5f else 0f
+                    ceiling = minOf(ceiling, (lastCommand - reduction).coerceAtLeast(0f))
+                    constraints += if (reduction > 0) "measured_pressure_backoff" else "measured_pressure_freeze"
+                }
+            }
+            val feedbackSample = if (phase.control == RecipeControl.FeedbackFlow) {
+                val controller = requireNotNull(adaptive)
+                val pump = measurements.require(RecipeMetric.MachineFlow, now)
+                val estimate = controller.estimate(pump, measurements.fresh(RecipeMetric.CupFlow, now),
+                    (weight ?: 0f) - (shotStartWeight ?: 0f))
+                if (phase.flowProbe != null) {
+                    controller.observe(pump, estimate, requireNotNull(measuredPressure) < phase.flowProbe.pressureCeilingBar)
+                } else requested = controller.holdTarget(estimate)
+                events += RecipeRuntimeEvent("adaptive_flow_feedback", mapOf(
+                    "pump_flow_ml_per_s" to pump.value.toString(),
+                    "cup_flow_g_per_s" to measurements.fresh(RecipeMetric.CupFlow, now)?.value?.toString().orEmpty(),
+                    "cup_blend_weight" to estimate.cupWeight.toString(),
+                    "feedback_flow_ml_equivalent_per_s" to estimate.sample.value.toString(),
+                    "learned_flow_ml_equivalent_per_s" to controller.learned?.toString().orEmpty(),
+                ))
+                estimate.sample
+            } else null
             val primaryPressure = when (phase.control) {
                 RecipeControl.Pressure -> requested
                 RecipeControl.Pause -> 0f
-                RecipeControl.MachineFlow -> machineFeedback.update(requested, measurements.require(RecipeMetric.MachineFlow, now), ceiling)
+                RecipeControl.MachineFlow -> machineFeedback.update(requested, measurements.require(RecipeMetric.MachineFlow, now), ceiling, adaptive != null)
+                RecipeControl.FeedbackFlow -> machineFeedback.update(requested, requireNotNull(feedbackSample), ceiling, trackLimit = true)
                 RecipeControl.CupFlow -> cupFeedback.update(requested, measurements.require(RecipeMetric.CupFlow, now), ceiling)
             }
             var bounded = primaryPressure.coerceIn(0f, ceiling)
@@ -154,8 +214,11 @@ class LiveRecipeEngine(compiled: CompiledLiveRecipe) {
                 }
             }
             val delta = settings.pressureSlewBarPerSecond * (now - (lastTick ?: 0L)).coerceAtLeast(0) / 1_000f
-            val applied = if (phase.control == RecipeControl.Pause) 0f else
-                (pressure + (bounded - pressure).coerceIn(-delta, delta)).coerceIn(0f, ceiling)
+            val applied = when {
+                phase.control == RecipeControl.Pause -> 0f
+                adaptive != null -> bounded
+                else -> (pressure + (bounded - pressure).coerceIn(-delta, delta)).coerceIn(0f, ceiling)
+            }
             if (applied != bounded) constraints += "pressure_slew"
             pressure = applied
             lastTick = now
@@ -180,7 +243,7 @@ private class PressureFlowRegulator(private val gains: FlowControllerGains, priv
     private var offset = 0f
 
     fun reset(current: Float) { integral = 0f; pressure = current; stamp = null; offset = 0f }
-    fun update(target: Float, sample: TimedRecipeValue, ceiling: Float): Float {
+    fun update(target: Float, sample: TimedRecipeValue, ceiling: Float, trackLimit: Boolean = false): Float {
         require(sample.value >= 0) { "Negative flow measurement" }
         val error = target - sample.value
         val old = stamp
@@ -190,7 +253,11 @@ private class PressureFlowRegulator(private val gains: FlowControllerGains, priv
         } else if (sample.atMillis > old) {
             val candidate = integral + error * (sample.atMillis - old) / 1_000f
             val unconstrained = base + offset + gains.kp * error + gains.ki * candidate
-            if (unconstrained in 0f..ceiling || unconstrained > ceiling && error < 0 || unconstrained < 0 && error > 0) integral = candidate
+            if (trackLimit && gains.ki > 0f) {
+                integral = candidate + (unconstrained.coerceIn(0f, ceiling) - unconstrained) / gains.ki
+            } else if (unconstrained in 0f..ceiling || unconstrained > ceiling && error < 0 || unconstrained < 0 && error > 0) {
+                integral = candidate
+            }
             pressure = (base + offset + gains.kp * error + gains.ki * integral).coerceIn(0f, ceiling)
         }
         if (old == null || sample.atMillis > old) stamp = sample.atMillis

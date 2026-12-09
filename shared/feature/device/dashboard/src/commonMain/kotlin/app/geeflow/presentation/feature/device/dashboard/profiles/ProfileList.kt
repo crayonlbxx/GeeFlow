@@ -64,6 +64,8 @@ import app.geeflow.domain.device.recipe.RecipeControl
 import app.geeflow.domain.device.recipe.RecipeValueSource
 import app.geeflow.domain.device.recipe.LiveRecipeDocument
 import app.geeflow.domain.device.recipe.LiveRecipeCompiler
+import app.geeflow.domain.device.recipe.usesAdaptiveFeedback
+import app.geeflow.domain.device.recipe.requiresScaleFeedback
 import app.geeflow.presentation.feature.device.dashboard.livecontrol.rememberLiveBrewServiceStarter
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
@@ -143,6 +145,7 @@ import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_imp
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_recipe_actions
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_scale_required
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_grind
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_adaptive_experimental
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_ready_recipe
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_edit_recipe
 import org.jetbrains.compose.resources.stringResource
@@ -282,7 +285,7 @@ internal fun ProfileList(
                 profiles = filteredProfiles,
                 localRecipes = localRecipes.filter { recipe ->
                     val pressure = recipe.phases.any { it.control == RecipeControl.Pressure }
-                    val flow = recipe.phases.any { it.control == RecipeControl.MachineFlow || it.control == RecipeControl.CupFlow }
+                    val flow = recipe.phases.any { it.control != RecipeControl.Pressure && it.control != RecipeControl.Pause }
                     val kind = when { pressure && flow -> ProfileControlKind.Mixed; pressure -> ProfileControlKind.Pressure; flow -> ProfileControlKind.Flow; else -> ProfileControlKind.Other }
                     (searchQuery.isBlank() || recipe.name.contains(searchQuery, true)) &&
                         when (selectedFilter) {
@@ -488,18 +491,19 @@ private fun ProfilesColumn(
                             Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(if (phone) 2.dp else 4.dp),
                         ) {
-                            Text(recipe.name, style = if (phone) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium, maxLines = if (phone) 1 else 2, overflow = TextOverflow.Ellipsis)
+                            Text(recipe.name, style = if (phone) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium, maxLines = if (phone && !recipe.usesAdaptiveFeedback) 1 else 2, overflow = TextOverflow.Ellipsis)
                             Text(
                                 "${recipe.settings.doseGrams.toDouble().formatOneDecimal()} g / ${recipe.settings.yieldGrams.toDouble().formatOneDecimal()} g",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             val readiness = when {
-                                recipe.mappings.isNotEmpty() && !recipe.mappingsAccepted -> Res.string.dashboard_review_recipe
-                                LiveRecipeCompiler.issues(recipe).isNotEmpty() -> Res.string.dashboard_recipe_unavailable
-                                !liveScaleConnected -> Res.string.dashboard_scale_required
-                                else -> Res.string.dashboard_ready_recipe
+                                recipe.mappings.isNotEmpty() && !recipe.mappingsAccepted -> stringResource(Res.string.dashboard_review_recipe)
+                                LiveRecipeCompiler.issues(recipe).isNotEmpty() -> stringResource(Res.string.dashboard_recipe_unavailable)
+                                recipe.usesAdaptiveFeedback -> stringResource(Res.string.dashboard_adaptive_experimental)
+                                !liveScaleConnected && recipe.requiresScaleFeedback -> stringResource(Res.string.dashboard_scale_required)
+                                else -> stringResource(Res.string.dashboard_ready_recipe)
                             }
-                            Text(stringResource(readiness), style = MaterialTheme.typography.labelSmall,
+                            Text(readiness, style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         val targets = remember(recipe.phases) { livePreviewTargets(recipe) }

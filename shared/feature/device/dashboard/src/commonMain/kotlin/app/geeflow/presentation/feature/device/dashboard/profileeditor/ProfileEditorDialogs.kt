@@ -100,7 +100,7 @@ private fun ProfileDetailsDialog(
         )
         VerticalSpacer(24.dp)
         val ratio = ratioState.text.toString().toFloatOrNull()
-        ConfirmButton(enabled = nameState.text.isNotBlank() && ratio != null && ratio in 0.1f..10f) {
+        ConfirmButton(enabled = nameState.text.isNotBlank() && ratio != null && ratio.isFinite() && ratio > 0f) {
             onConfirm(nameState.text.toString(), descriptionState.text.toString(), ratio!!)
         }
     }

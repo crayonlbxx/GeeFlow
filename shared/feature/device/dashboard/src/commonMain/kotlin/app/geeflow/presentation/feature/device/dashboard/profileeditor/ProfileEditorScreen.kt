@@ -76,6 +76,7 @@ import geeflow.shared.core.ui.generated.resources.common_ok
 import geeflow.shared.core.ui.generated.resources.common_save
 import geeflow.shared.core.ui.generated.resources.common_stop
 import geeflow.shared.feature.device.dashboard.generated.resources.Res
+import geeflow.shared.feature.device.dashboard.generated.resources.profile_editor_intended_ratio
 import geeflow.shared.feature.device.dashboard.generated.resources.profile_editor_test
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -211,6 +212,7 @@ private fun ExpandedLayout(
                     .fillMaxWidth()
                     .padding(vertical = 16.dp),
             )
+            ProfileRatioButton(viewState, onEvent)
             if (viewState.advancedProgram) Text(stringResource(Res.string.profile_editor_advanced_recipe), modifier = Modifier.padding(16.dp))
             BrewCharts(
                 model = viewState.chartModel(),
@@ -261,6 +263,7 @@ private fun CompactLayout(
         },
     ) { paddingValues ->
         Column(modifier = Modifier.padding(paddingValues)) {
+            ProfileRatioButton(viewState, onEvent)
             if (viewState.advancedProgram) Text(stringResource(Res.string.profile_editor_advanced_recipe), modifier = Modifier.padding(16.dp))
             BrewCharts(
                 model = viewState.chartModel(),
@@ -284,6 +287,20 @@ private fun CompactLayout(
                 contentPadding = PaddingValues(horizontal = 24.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun ProfileRatioButton(
+    viewState: ProfileEditorViewState,
+    onEvent: (ProfileEditorEvent) -> Unit,
+) {
+    androidx.compose.material3.TextButton(
+        onClick = { onEvent(EditDetailsClicked) },
+        enabled = !viewState.isBrewing,
+        modifier = Modifier.padding(horizontal = 16.dp),
+    ) {
+        Text("${stringResource(Res.string.profile_editor_intended_ratio)} · 1:${viewState.intendedRatio}")
     }
 }
 

@@ -138,7 +138,7 @@ object LiveRecipeImport {
     }
 
     private fun metric(control: RecipeControl) = when (control) {
-        RecipeControl.MachineFlow -> RecipeMetric.MachineFlow
+        RecipeControl.MachineFlow, RecipeControl.FeedbackFlow -> RecipeMetric.MachineFlow
         RecipeControl.CupFlow -> RecipeMetric.CupFlow
         else -> RecipeMetric.Pressure
     }

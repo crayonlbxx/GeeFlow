@@ -40,7 +40,6 @@ import app.geeflow.data.brew.model.BrewScaleSample
 import app.geeflow.data.brew.model.PhaseTransition
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardEvent
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardViewState
-import app.geeflow.presentation.feature.device.dashboard.main.shotDurationSeconds
 import app.geeflow.presentation.feature.device.dashboard.model.ChartData
 import app.geeflow.presentation.feature.device.dashboard.model.historyTableData
 import app.geeflow.presentation.feature.device.dashboard.model.HistoryTableRow
@@ -78,6 +77,8 @@ internal fun BrewShotSummaryFooter(
     profiles: ProfileListViewState,
     measurements: Map<Float, ChartData>,
     scaleSamples: List<BrewScaleSample>,
+    shotEndSeconds: Double?,
+    finalWeightGrams: Float?,
     phaseProgram: BrewProgram?,
     phaseTransitions: List<PhaseTransition>,
     inProgress: Boolean,
@@ -87,8 +88,13 @@ internal fun BrewShotSummaryFooter(
     modifier: Modifier = Modifier,
 ) {
     val brew = state.brew
-    val historyTable = historyTableData(phaseProgram, phaseTransitions, measurements, scaleSamples,
-        brew.shotDurationSeconds, brew.finalWeightGrams, brew.recordedPhaseIds)
+    val historyTable = historyTableData(
+        phaseProgram, phaseTransitions, measurements, scaleSamples, shotEndSeconds,
+        finalWeightGrams, brew.recordedPhaseIds,
+        recordedExtractionStartMillis = brew.extractionStartMillis.takeIf {
+            phaseProgram == null && brew.extractionStartEstimated == false
+        },
+    )
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val historyIndex = profiles.history.indexOfFirst { it.id == brew.historyId?.toString() }
         val narrow = maxWidth < 600.dp

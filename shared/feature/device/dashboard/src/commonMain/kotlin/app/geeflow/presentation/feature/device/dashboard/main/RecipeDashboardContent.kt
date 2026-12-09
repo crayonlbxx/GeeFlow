@@ -2,8 +2,11 @@ package app.geeflow.presentation.feature.device.dashboard.main
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -51,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -77,6 +81,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import app.geeflow.data.brew.model.Condition
 import app.geeflow.data.brew.model.BrewMetric
@@ -87,7 +92,9 @@ import app.geeflow.data.brew.model.ThresholdComparison
 import app.geeflow.data.brew.model.BrewScaleSample
 import app.geeflow.data.brew.model.BrewProgram
 import app.geeflow.data.brew.model.PhaseControl
+import app.geeflow.data.device.model.DemoGrindScenario
 import app.geeflow.domain.device.recipe.LiveRecipeDocument
+import app.geeflow.domain.device.recipe.usesAdaptiveFeedback
 import app.geeflow.domain.device.LiveTestSample
 import app.geeflow.domain.device.recipe.RecipeMetric
 import app.geeflow.domain.device.recipe.RecipeControl
@@ -139,7 +146,15 @@ import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_gri
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_machine_weight_target
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_use_profile
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_ratio
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_adaptive_demo_scale
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_adaptive_limits_scaled
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_adaptive_limits_pump
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_live_stop_pending
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_recipe_library
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_demo_grind
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_demo_grind_coarse
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_demo_grind_right
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_demo_grind_fine
 import geeflow.shared.feature.device.dashboard.generated.resources.device_dashboard_stop_brew
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_review_recipe
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_recipe_unavailable
@@ -218,6 +233,9 @@ internal fun RecipeDashboardContent(
     onBackToLibrary: () -> Unit,
     onStartLiveRecipe: (ShotRecipeSettings) -> Unit,
     preferredDoseGrams: Float = ShotRecipeSettings.DEFAULT_DOSE_GRAMS,
+    liveWeightAvailable: Boolean = scaleConnected,
+    onDemoCupScaleChange: ((Boolean) -> Unit)? = null,
+    demoGrindControl: @Composable (Boolean) -> Unit = {},
 ) {
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val chartStateHolder = rememberSaveableStateHolder()
@@ -273,6 +291,7 @@ internal fun RecipeDashboardContent(
                     compactPhoneTemperatures = true,
                     onEvent = onEvent,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    showScaleControl = !showingBrew || onDemoCupScaleChange == null,
                 )
             }
             HorizontalPager(
@@ -323,6 +342,9 @@ internal fun RecipeDashboardContent(
                             scaleReceiving = scaleReceiving,
                             onEvent = onEvent,
                             onStart = { onStartLiveRecipe(settings) },
+                            liveWeightAvailable = liveWeightAvailable,
+                            onDemoCupScaleChange = onDemoCupScaleChange,
+                            demoGrindControl = demoGrindControl,
                             expanded = expanded,
                             connectingScale = connectingScale,
                             onScaleToggle = onScaleToggle,
@@ -463,6 +485,9 @@ private fun BrewSetupPage(
     connectingScale: Boolean,
     onScaleToggle: () -> Unit,
     chartStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder,
+    liveWeightAvailable: Boolean,
+    onDemoCupScaleChange: ((Boolean) -> Unit)?,
+    demoGrindControl: @Composable (Boolean) -> Unit,
 ) {
     val nativeWeightStop = selectedProfile?.finishCondition is Condition.Weight
     val nativeScaleReady = nativeWeightStop && state.device.smartScaleConnected
@@ -472,13 +497,17 @@ private fun BrewSetupPage(
     } else settings.targetGrams
     val nativeTargetGrams = referenceGrams.takeIf { nativeScaleReady }
     val visibleCharts = state.visibleCharts
-    val hasWeightSource = if (liveRecipe != null) scaleConnected else {
+    val hasWeightSource = if (liveRecipe != null) liveWeightAvailable else {
         scaleConnected || state.device.smartScaleConnected
     }
     val appCutoffNeeded = hasWeightSource &&
-        (settings.stopAtYield || scaleConnected || state.device.smartScaleConnected)
+        (settings.stopAtYield || scaleConnected || state.device.smartScaleConnected || liveRecipe != null)
+    val liveStopGrams = if (liveRecipe?.usesAdaptiveFeedback == true) {
+        minOf(settings.targetGrams, liveRecipe.settings.yieldGrams)
+    } else settings.targetGrams
     val stopTargetGrams = when {
-        appCutoffNeeded || liveRecipe != null -> settings.targetGrams
+        liveRecipe != null -> liveStopGrams.takeIf { hasWeightSource }
+        appCutoffNeeded -> settings.targetGrams
         else -> nativeTargetGrams
     }
     val currentWeightGrams = when {
@@ -489,16 +518,18 @@ private fun BrewSetupPage(
     }
     var stopWarningShown by remember(state.brew.startedAt, liveRecipe?.id) { mutableStateOf(false) }
     val stopForWeightMessage = stringResource(Res.string.dashboard_stopping_for_weight)
+    val notificationScope = rememberCoroutineScope()
     androidx.compose.runtime.LaunchedEffect(active, currentWeightGrams, stopTargetGrams) {
         val target = stopTargetGrams ?: return@LaunchedEffect
         val weight = currentWeightGrams ?: return@LaunchedEffect
-        if (active && !stopWarningShown && target > 0f && weight >= target - STOP_WEIGHT_WARNING_LEAD_GRAMS && weight < target) {
+        if (active && !stopWarningShown && target > 0f && weight >= target - STOP_WEIGHT_WARNING_LEAD_GRAMS) {
             stopWarningShown = true
-            snackbarState.showSnackbar(stopForWeightMessage, duration = SnackbarDuration.Short)
+            notificationScope.launch { snackbarState.showSnackbar(stopForWeightMessage, duration = SnackbarDuration.Long) }
         }
     }
     val showFooter = state.brew.startedAt != null || state.brew.historyId != null || active
     val blocker = when {
+        liveStopPending -> stringResource(Res.string.dashboard_live_stop_pending)
         active -> null
         liveIssues.isNotEmpty() -> if (liveRecipe?.mappings?.isNotEmpty() == true && !liveRecipe.mappingsAccepted) {
             stringResource(Res.string.dashboard_review_recipe)
@@ -522,11 +553,30 @@ private fun BrewSetupPage(
             showGrind = !active && state.brew.historyId == null && state.brew.startedAt == null,
             onChange = onSettingsChange,
             modifier = Modifier.fillMaxWidth())
-        if (nativeTargetGrams != null || liveRecipe != null && scaleConnected || settings.stopAtYield) {
+        demoGrindControl(!active && state.brewButtonState == BrewButtonState.Idle)
+        if (liveRecipe?.usesAdaptiveFeedback == true) {
+            if (onDemoCupScaleChange != null) {
+                val scaleLabel = stringResource(Res.string.dashboard_adaptive_demo_scale)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = liveWeightAvailable, onCheckedChange = onDemoCupScaleChange,
+                        enabled = !active, modifier = Modifier.semantics { contentDescription = scaleLabel })
+                    Text(scaleLabel)
+                }
+            }
+            Text(
+                stringResource(
+                    if (liveWeightAvailable) Res.string.dashboard_adaptive_limits_scaled else Res.string.dashboard_adaptive_limits_pump,
+                    requireNotNull(liveRecipe.settings.maximumVolumeMl).toOneDecimal(),
+                    (liveRecipe.settings.deadlineMillis / 1_000f).toOneDecimal(),
+                ),
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+        if (nativeTargetGrams != null || liveRecipe != null && liveWeightAvailable || settings.stopAtYield) {
             Text(
                 if (appCutoffNeeded) {
-                    "Stop at ${settings.targetGrams.toOneDecimal()} g"
-                } else if (nativeScaleReady || liveRecipe != null && scaleConnected) {
+                    "Stop at ${(stopTargetGrams ?: settings.targetGrams).toOneDecimal()} g"
+                } else if (nativeScaleReady || liveRecipe != null && liveWeightAvailable) {
                     stringResource(Res.string.dashboard_machine_weight_target, referenceGrams.toOneDecimal())
                 } else {
                     "Reference yield ${referenceGrams.toOneDecimal()} g"
@@ -552,6 +602,7 @@ private fun BrewSetupPage(
             recipeTargetGrams = referenceGrams,
         )) else onEvent(event)
     }
+    val liveReadoutScaleAvailable = if (chart.measurements.isEmpty()) liveWeightAvailable else chart.scaleMeasurements.isNotEmpty()
     val readouts: @Composable () -> Unit = {
         ExtractionReadout(
             state,
@@ -561,11 +612,12 @@ private fun BrewSetupPage(
             compact = true,
             cupFlowGramsPerSecond = if (liveRecipe != null) liveCupFlowRate else cupFlowRate,
             scaleWeightGrams = liveScaleWeightGrams,
-            scaleConnected = scaleConnected,
+            scaleConnected = if (liveRecipe != null) liveReadoutScaleAvailable else scaleConnected,
             columns = if (expanded) 4 else 2,
-            targetWeightGrams = settings.targetGrams.takeIf { liveRecipe != null },
+            targetWeightGrams = liveStopGrams.takeIf { liveRecipe != null && (!liveRecipe.usesAdaptiveFeedback || liveReadoutScaleAvailable) },
             nativeTargetWeightGrams = if (appCutoffNeeded && nativeWeightStop) settings.targetGrams else nativeTargetGrams,
             liveSample = liveSamplesLast(chart).takeIf { liveRecipe != null },
+            applicationScaleOnly = liveRecipe != null,
         )
     }
     val charts: @Composable (Modifier) -> Unit = { modifier ->
@@ -647,7 +699,7 @@ private fun BrewSetupPage(
         }
     }
     val targetWeight = when {
-        appCutoffNeeded -> settings.targetGrams
+        appCutoffNeeded -> stopTargetGrams
         nativeTargetGrams != null -> referenceGrams
         else -> null
     }
@@ -658,6 +710,8 @@ private fun BrewSetupPage(
                 profiles = profiles,
                 measurements = chart.measurements,
                 scaleSamples = chart.scaleMeasurements,
+                shotEndSeconds = chart.shotEndSeconds,
+                finalWeightGrams = state.brew.finalWeightGrams.takeIf { liveRecipe == null || chart.scaleMeasurements.isNotEmpty() },
                 phaseProgram = state.brew.phaseProgram ?: selectedProfile?.program.takeUnless { state.brew.historyId != null },
                 phaseTransitions = state.brew.phaseTransitions,
                 inProgress = active,
@@ -706,6 +760,7 @@ private fun BrewSetupPage(
                 onScaleToggle = onScaleToggle,
                 onEvent = onEvent,
                 modifier = Modifier.width(190.dp).fillMaxHeight(),
+                showScaleControl = onDemoCupScaleChange == null,
             ) {
                 DashboardBrewControlsRail(
                     viewState = state,
@@ -914,13 +969,13 @@ private fun RecipeDetails(
         recipe?.phases?.forEachIndexed { index, phase ->
             val unit = when (phase.control) {
                 RecipeControl.Pressure -> "bar"
-                RecipeControl.MachineFlow -> "ml/s"
+                RecipeControl.MachineFlow, RecipeControl.FeedbackFlow -> "mL/s"
                 RecipeControl.CupFlow -> "g/s"
                 RecipeControl.Pause -> ""
             }
             val target = when {
                 phase.control == RecipeControl.Pause -> stringResource(Res.string.dashboard_pause)
-                phase.flowProbe != null -> stringResource(Res.string.dashboard_phase_dynamic)
+                phase.flowProbe != null || phase.control == RecipeControl.FeedbackFlow -> stringResource(Res.string.dashboard_phase_dynamic)
                 phase.target.source == RecipeValueSource.Fixed -> "${phase.target.value.toOneDecimal()} $unit"
                 else -> stringResource(Res.string.dashboard_phase_dynamic)
             }
@@ -1154,8 +1209,10 @@ private fun SettingAdjuster(label: String, value: String, editable: Boolean, onM
         )
         val decrease = stringResource(Res.string.dashboard_decrease, label)
         val increase = stringResource(Res.string.dashboard_increase, label)
-        OutlinedIconButton(onClick = onMinus, enabled = editable, shape = MaterialTheme.shapes.small, modifier = Modifier.size(40.dp).semantics { contentDescription = decrease }) {
-            Text("−", style = MaterialTheme.typography.titleSmall)
+        Box(Modifier.size(48.dp).clip(MaterialTheme.shapes.small).clickable(enabled = editable, onClickLabel = decrease, onClick = onMinus),
+            contentAlignment = Alignment.Center) {
+            Box(Modifier.size(28.dp).border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small),
+                contentAlignment = Alignment.Center) { Text("−", style = MaterialTheme.typography.titleSmall) }
         }
         Text(
             value,
@@ -1167,8 +1224,37 @@ private fun SettingAdjuster(label: String, value: String, editable: Boolean, onM
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        OutlinedIconButton(onClick = onPlus, enabled = editable, shape = MaterialTheme.shapes.small, modifier = Modifier.size(40.dp).semantics { contentDescription = increase }) {
-            Text("+", style = MaterialTheme.typography.titleSmall)
+        Box(Modifier.size(48.dp).clip(MaterialTheme.shapes.small).clickable(enabled = editable, onClickLabel = increase, onClick = onPlus),
+            contentAlignment = Alignment.Center) {
+            Box(Modifier.size(28.dp).border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small),
+                contentAlignment = Alignment.Center) { Text("+", style = MaterialTheme.typography.titleSmall) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DemoGrindSelector(
+    scenario: DemoGrindScenario,
+    enabled: Boolean,
+    onChange: (DemoGrindScenario) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        Text(stringResource(Res.string.dashboard_demo_grind), style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (option in DemoGrindScenario.entries) {
+                val label = when (option) {
+                    DemoGrindScenario.TooCoarse -> Res.string.dashboard_demo_grind_coarse
+                    DemoGrindScenario.JustRight -> Res.string.dashboard_demo_grind_right
+                    DemoGrindScenario.TooFine -> Res.string.dashboard_demo_grind_fine
+                }
+                FilterChip(
+                    selected = scenario == option,
+                    onClick = { onChange(option) },
+                    enabled = enabled,
+                    label = { Text(stringResource(label)) },
+                )
+            }
         }
     }
 }
@@ -1184,8 +1270,9 @@ private fun liveRecipeChartModel(
             pressure = sample.pressureBar ?: 0f,
             weight = sample.weightGrams ?: 0f,
             weightPerSecond = 0f,
-            volume = 0f,
+            volume = sample.pumpedVolumeMl ?: 0f,
             volumePerSecond = sample.machineFlowMlPerSecond ?: 0f,
+            temperatureC = sample.brewBoilerTempC?.takeIf { it.isFinite() },
         )
     }
     var elapsedMillis = 0L
@@ -1198,12 +1285,25 @@ private fun liveRecipeChartModel(
             RecipeControl.Pressure -> ChartData(fixedTarget, 0f, 0f, 0f, 0f)
             RecipeControl.MachineFlow -> ChartData(0f, 0f, 0f, 0f, fixedTarget)
             RecipeControl.CupFlow -> ChartData(0f, 0f, fixedTarget, 0f, 0f)
-            RecipeControl.Pause -> ChartData(0f, 0f, 0f, 0f, 0f)
+            RecipeControl.FeedbackFlow, RecipeControl.Pause -> ChartData(0f, 0f, 0f, 0f, 0f)
         }
         boundaries += ChartPhaseBoundary(atSeconds.toDouble(), index + 1, phase.name)
         elapsedMillis += phase.maximumDurationMillis
     }
     targets[elapsedMillis / 1_000f] = targets.values.lastOrNull() ?: ChartData(0f, 0f, 0f, 0f, 0f)
+    if (recipe.usesAdaptiveFeedback && liveSamples.isNotEmpty()) {
+        targets.clear()
+        boundaries.clear()
+        for (sample in liveSamples) {
+            val at = sample.elapsedMillis / 1_000f
+            sample.commandedPressureBar?.let { targets[at] = ChartData(it, 0f, 0f, 0f, 0f) }
+        }
+        recipe.phases.forEachIndexed { index, phase ->
+            liveSamples.firstOrNull { it.phaseId == phase.id }?.let { sample ->
+                boundaries += ChartPhaseBoundary(sample.elapsedMillis / 1_000.0, index + 1, phase.name)
+            }
+        }
+    }
     val scaleMeasurements = liveSamples.mapNotNull { sample ->
         sample.weightGrams?.let {
             BrewScaleSample(
@@ -1222,8 +1322,8 @@ private fun liveRecipeChartModel(
         targets = targets,
         boundaries = boundaries,
         liveTimeline = active,
-        fitToMeasurements = !active && hasElapsedChartMeasurements(measurements.keys),
-        shotEndSeconds = shotEndSeconds,
+        fitToMeasurements = hasElapsedChartMeasurements(measurements.keys),
+        shotEndSeconds = shotEndSeconds.takeUnless { active },
     )
 }
 

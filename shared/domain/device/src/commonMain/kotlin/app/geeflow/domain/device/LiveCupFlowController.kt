@@ -153,6 +153,7 @@ data class LiveControlSettings(
 class CupFlowEstimator(
     private val windowMillis: Long = 500L,
     private val minimumWindowMillis: Long = minOf(200L, windowMillis),
+    private val clampNegativeSlope: Boolean = false,
 ) {
     private val samples = ArrayDeque<Pair<Long, Float>>()
     private var previousWeight: Float? = null
@@ -179,8 +180,10 @@ class CupFlowEstimator(
         val yMean = ys.average()
         val denominator = xs.sumOf { (it - xMean) * (it - xMean) }
         if (denominator <= 0.0) return null
-        return (xs.indices.sumOf { (xs[it] - xMean) * (ys[it] - yMean) } / denominator)
-            .toFloat().takeIf { it.isFinite() && it >= 0f }
+        val slope = (xs.indices.sumOf { (xs[it] - xMean) * (ys[it] - yMean) } / denominator).toFloat()
+        if (!slope.isFinite()) return null
+        // Once the cup is flowing, ordinary negative scale jitter represents zero output.
+        return if (clampNegativeSlope) slope.coerceAtLeast(0f) else slope.takeIf { it >= 0f }
     }
 
     fun reset() { samples.clear(); previousWeight = null }

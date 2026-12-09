@@ -28,9 +28,17 @@ private object AndroidLiveRecipes {
     var store: LocalLiveRecipeStore? = null
     fun get(context: Context): LocalLiveRecipeStore = store ?: context.applicationContext.getSharedPreferences(
         "local_live_recipe_library_v01", Context.MODE_PRIVATE,
-    ).let { prefs -> LocalLiveRecipeStore({ prefs.getString("documents", null) }, { value ->
-        check(prefs.edit().putString("documents", value).commit()) { "Could not persist local recipes" }
-    }).also { store = it } }
+    ).let { prefs ->
+        LocalLiveRecipeStore(
+            read = { prefs.getString("documents", null) },
+            write = { value ->
+                check(prefs.edit().putString("documents", value).putBoolean("adaptive_feedback_seeded", true).commit()) {
+                    "Could not persist local recipes"
+                }
+            },
+            initialRecipe = AdaptiveFeedbackRecipe.document.takeUnless { prefs.getBoolean("adaptive_feedback_seeded", false) },
+        ).also { store = it }
+    }
 }
 
 @Composable
@@ -40,13 +48,14 @@ actual fun rememberLiveBrewServiceStarter(): LiveBrewServiceStarter {
     return remember(context, notificationPermission) {
         object : LiveBrewServiceStarter {
             override val recipes = AndroidLiveRecipes.get(context)
-            override fun startRecipe(deviceId: Long, scaleId: String, recipe: LiveRecipeDocument): String? {
+            override fun startRecipe(deviceId: Long, scaleId: String?, recipe: LiveRecipeDocument, demoScale: Boolean): String? {
                 LiveRecipeCompiler.compile(recipe)
                 val directory = java.io.File(context.filesDir, "live-recipe-executions").apply { check(isDirectory || mkdirs()) }
                 val file = java.io.File.createTempFile("live-", ".json", directory)
                 try {
                     file.writeText(LiveRecipeJson.encode(recipe))
                     val result = launch(controlIntent(deviceId, scaleId, recipe.controlSettings())
+                        .putExtra(LiveBrewControlService.EXTRA_DEMO_SCALE, demoScale)
                         .putExtra(LiveBrewControlService.EXTRA_RECIPE_FILE, file.name))
                     if (result != null) file.delete()
                     return result
@@ -77,7 +86,7 @@ actual fun rememberLiveBrewServiceStarter(): LiveBrewServiceStarter {
                 return null
             }
 
-            private fun controlIntent(deviceId: Long, scaleId: String, settings: LiveControlSettings) = Intent(context, LiveBrewControlService::class.java)
+            private fun controlIntent(deviceId: Long, scaleId: String?, settings: LiveControlSettings) = Intent(context, LiveBrewControlService::class.java)
                     .putExtra(LiveBrewControlService.EXTRA_DEVICE_ID, deviceId)
                     .putExtra(LiveBrewControlService.EXTRA_SCALE_ID, scaleId)
                     .putExtra(LiveBrewControlService.EXTRA_BASE_PRESSURE, settings.basePressureBar)

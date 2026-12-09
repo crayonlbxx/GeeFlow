@@ -121,7 +121,7 @@ internal fun LegacyLiveRecipeEditorScreen(route: LiveRecipeEditorRoute, navigato
                     }) { Text("Move down") }
                     TextButton(onClick = { document = document.copy(phases = document.phases.filterIndexed { index, _ -> index != selected }); selected = 0 }) { Text("Remove phase") }
                 }
-                if (phase.control == RecipeControl.MachineFlow) {
+                if (phase.control in setOf(RecipeControl.MachineFlow, RecipeControl.FeedbackFlow)) {
                     RText("Explicit cup-flow end target (g/s)", cupTarget) { cupTarget = it }
                     OutlinedButton(onClick = {
                         runCatching { LiveRecipeImport.cupFlowCopy(document, phase.id, requireNotNull(cupTarget.toFloatOrNull()), newLiveRecipeId()) }
@@ -162,8 +162,8 @@ private fun RecipePhaseEditor(phase: RecipePhase, change: (RecipePhase) -> Unit)
     ROptionalFloat("Phase pressure limit (bar)", phase.pressureLimitBar) { change(phase.copy(pressureLimitBar = it)) }
     ROptionalFloat("Phase machine-flow limit (mL/s)", phase.machineFlowLimitMlPerSecond) { change(phase.copy(machineFlowLimitMlPerSecond = it)) }
     phase.sourceTemperatureC?.let { Text("Source stage temperature: $it°C; execution uses recipe constant.") }
-    if (phase.control == RecipeControl.MachineFlow) {
-        Row { Checkbox(phase.flowProbe != null, { enabled -> change(phase.copy(flowProbe = if (enabled) RecipeFlowProbe(1_000, 8f) else null)) }); Text("Probe and hold machine flow below a pressure ceiling") }
+    if (phase.control in setOf(RecipeControl.MachineFlow, RecipeControl.FeedbackFlow)) {
+        Row { Checkbox(phase.flowProbe != null, { enabled -> change(phase.copy(flowProbe = if (enabled) RecipeFlowProbe(1_000, 8f) else null)) }); Text("Learn flow below a pressure ceiling") }
         phase.flowProbe?.let { probe ->
             RLong("Probe sampling duration (ms)", probe.samplingMillis) { change(phase.copy(flowProbe = probe.copy(samplingMillis = it))) }
             RFloat("Probe pressure ceiling (bar)", probe.pressureCeilingBar) { change(phase.copy(flowProbe = probe.copy(pressureCeilingBar = it))) }

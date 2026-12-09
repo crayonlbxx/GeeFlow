@@ -30,6 +30,7 @@ internal fun historyTableData(
     endSeconds: Double?,
     finalWeightGrams: Float?,
     recordedPhaseIds: Set<String> = emptySet(),
+    recordedExtractionStartMillis: Long? = null,
 ): HistoryTableData {
     val points = measurements.entries
         .filter { it.key.isFinite() && it.key >= 0f }
@@ -107,6 +108,7 @@ internal fun historyTableData(
         ?: orderedTransitions.firstOrNull()?.elapsedMillis?.toDouble()
 
     val splitMillis = when {
+        recordedExtractionStartMillis != null -> recordedExtractionStartMillis.toDouble()
         taggedExtractionIndex != null && !phaseWasEntered(taggedExtractionIndex) -> durationMillis
         taggedExtractionIndex != null -> phaseStart(taggedExtractionIndex) ?: durationMillis
         namedExtractionIndex != null && namedExtractionIndex == 0 -> 0.0

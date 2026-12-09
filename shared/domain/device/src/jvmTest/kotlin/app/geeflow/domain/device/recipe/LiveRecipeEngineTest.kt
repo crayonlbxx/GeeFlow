@@ -5,6 +5,18 @@ import app.geeflow.data.device.model.*
 import kotlin.test.*
 
 class LiveRecipeEngineTest {
+    @Test fun pressureRecipeCanRemoveScaleExitsButCupFlowStillRequiresScale() {
+        val pressure = LiveRecipeDocument(
+            id = "no-scale", name = "No scale",
+            phases = listOf(RecipePhase("pressure", exits = listOf(
+                RecipeExit(RecipeMetric.Weight, threshold = 5f),
+                RecipeExit(RecipeMetric.Pressure, threshold = 3f),
+            ))),
+        )
+        assertFalse(pressure.requiresScaleFeedback)
+        assertEquals(listOf(RecipeMetric.Pressure), pressure.withoutScaleExits().phases.single().exits.map { it.metric })
+        assertTrue(pressure.copy(phases = listOf(RecipePhase("cup", control = RecipeControl.CupFlow))).requiresScaleFeedback)
+    }
     private fun fixture(name: String) = LiveRecipeImport.parse(requireNotNull(javaClass.getResource("/live_recipes/$name")).readText(), name)
     private fun engine(document: LiveRecipeDocument) = LiveRecipeEngine(LiveRecipeCompiler.compile(document))
     private fun measurements(at: Long, pressure: Float = 3f, flow: Float = 1.3f, cupFlow: Float = .9f, weight: Float = 0f, volume: Float = 0f) = RecipeMeasurements(mapOf(

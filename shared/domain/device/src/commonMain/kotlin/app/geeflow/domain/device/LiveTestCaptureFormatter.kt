@@ -64,6 +64,9 @@ object LiveTestCaptureFormatter {
         return buildString {
             appendLine("Live brew capture verification")
             appendLine("Mode: ${state.mode ?: "unknown"}")
+            state.captureEvents.firstOrNull { it.type == "demo_grind" }?.fields?.get("scenario")?.let {
+                appendLine("Simulated grind · $it")
+            }
             appendLine("Full local recipe snapshot included: ${state.recipeSnapshot != null}")
             appendLine("Captured samples: ${state.samples.size}")
             if (state.mode == LiveTestMode.CommandEncodingProbe) {

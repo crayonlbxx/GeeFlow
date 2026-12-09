@@ -9,32 +9,52 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import geeflow.shared.feature.device.dashboard.generated.resources.Res
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_adaptive_scale_disconnected
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_adaptive_scale_proceed
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_adaptive_scale_cancel
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_adaptive_scale_without_weight
 import kotlinx.coroutines.CompletableDeferred
+import org.jetbrains.compose.resources.stringResource
 
 internal class ScaleReadingConfirmation {
-    var pending by mutableStateOf<CompletableDeferred<Boolean>?>(null)
+    data class Request(val pumpOnly: Boolean, val result: CompletableDeferred<Boolean> = CompletableDeferred())
 
-    suspend fun confirm(): Boolean {
+    var pending by mutableStateOf<Request?>(null)
+        private set
+
+    suspend fun confirm(pumpOnly: Boolean = false): Boolean {
         if (pending != null) return false
-        val result = CompletableDeferred<Boolean>()
-        pending = result
-        return try { result.await() } finally { if (pending === result) pending = null }
+        val request = Request(pumpOnly)
+        pending = request
+        return try { request.result.await() } finally { if (pending === request) pending = null }
     }
 
-    fun answer(value: Boolean) { pending?.complete(value) }
+    fun answer(value: Boolean) { pending?.result?.complete(value) }
 }
 
 @Composable
 internal fun rememberScaleReadingConfirmation(): ScaleReadingConfirmation {
     val confirmation = remember { ScaleReadingConfirmation() }
     DisposableEffect(confirmation) { onDispose { confirmation.answer(false) } }
-    if (confirmation.pending != null) {
+    confirmation.pending?.let { request ->
         AlertDialog(
             onDismissRequest = { confirmation.answer(false) },
-            title = { Text("No scale reading") },
-            text = { Text("The coffee scale has no current reading. Start the shot anyway?") },
-            confirmButton = { TextButton(onClick = { confirmation.answer(true) }) { Text("Proceed") } },
-            dismissButton = { TextButton(onClick = { confirmation.answer(false) }) { Text("Cancel") } },
+            title = { Text(if (request.pumpOnly) stringResource(Res.string.dashboard_adaptive_scale_disconnected) else "No scale reading") },
+            text = {
+                Text(if (request.pumpOnly) stringResource(Res.string.dashboard_adaptive_scale_without_weight)
+                    else "The coffee scale has no current reading. Start the shot anyway?")
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmation.answer(true) }) {
+                    Text(if (request.pumpOnly) stringResource(Res.string.dashboard_adaptive_scale_proceed) else "Proceed")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmation.answer(false) }) {
+                    Text(if (request.pumpOnly) stringResource(Res.string.dashboard_adaptive_scale_cancel) else "Cancel")
+                }
+            },
         )
     }
     return confirmation

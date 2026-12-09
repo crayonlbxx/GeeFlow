@@ -94,7 +94,8 @@ internal object TimedPumpProfileSupport {
 internal suspend fun DeviceController.openFreeHandSession(initial: PhaseControl): LiveBrewSession {
     val generation = connectionGeneration
     var mode = if (initial is PhaseControl.Flow) FreeHandControlMode.Flow else FreeHandControlMode.Pressure
-    brewing.startFreeVariableBrewing(mode)
+    if (initial is PhaseControl.Pressure && initial.bar == 0f) brewing.startPressureBrewingAtZero()
+    else brewing.startFreeVariableBrewing(mode)
 
     return object : LiveBrewSession {
         override suspend fun applyTarget(target: PhaseControl): PhaseControl {

@@ -74,6 +74,7 @@ internal fun ExtractionReadout(
     targetWeightGrams: Float? = null,
     nativeTargetWeightGrams: Float? = null,
     liveSample: Map.Entry<Float, app.geeflow.presentation.feature.device.dashboard.model.ChartData>? = null,
+    applicationScaleOnly: Boolean = false,
 ) {
     val lastPoint = liveSample?.value ?: state.brew.data.entries.maxByOrNull { it.key }?.value
     val history = liveSample == null && state.readingsAreHistorical()
@@ -81,7 +82,7 @@ internal fun ExtractionReadout(
     val selectedProfile = profiles.firstOrNull { it.selected }
     val brewProfile = profiles.firstOrNull { state.brew.name.isNotBlank() && it.name == state.brew.name }
     val activeProfile = when {
-        state.brew.historyId != null -> null // A current profile with the same name is not a historical snapshot.
+        state.brew.historyId != null || state.brew.isLiveRecipe -> null
         state.device.isBrewing || history -> brewProfile ?: selectedProfile.takeUnless { history }
         else -> selectedProfile
     }
@@ -92,9 +93,10 @@ internal fun ExtractionReadout(
     }
     val output = outputReading(
         state, activeProfile, lastPoint?.weight?.toDouble(), lastPoint?.volume?.toDouble(),
-        (cupFlowGramsPerSecond ?: lastPoint?.weightPerSecond.takeIf { targetWeightGrams == null })
+        (cupFlowGramsPerSecond ?: lastPoint?.weightPerSecond.takeIf { targetWeightGrams == null && !applicationScaleOnly })
             .takeIf { history || scaleConnected || state.device.smartScaleConnected },
         scaleWeightGrams, scaleConnected, targetWeightGrams, nativeTargetWeightGrams.takeUnless { history },
+        applicationScaleOnly,
     )
     val livePressure = if (!history && connected) state.device.pressure?.toDoubleOrNull() else null
     val pressure = if (history || liveSample != null) lastPoint?.pressure?.toDouble() else livePressure
@@ -221,6 +223,7 @@ private fun outputReading(
     scaleConnected: Boolean,
     targetWeightGrams: Float?,
     nativeTargetWeightGrams: Float?,
+    applicationScaleOnly: Boolean,
 ): OutputReading {
     val history = state.readingsAreHistorical()
     val finish = profile?.finishCondition
@@ -241,12 +244,13 @@ private fun outputReading(
         null -> null
     }
     val connected = state.device.connectionStatus == DeviceDashboardViewState.Device.ConnectionStatus.Connected
+    val usesAppScale = applicationScaleOnly || targetWeightGrams != null
     val liveScaleWeight = when {
-        targetWeightGrams != null -> scaleWeightGrams?.toDouble()
+        usesAppScale -> scaleWeightGrams?.toDouble()
         history && state.brew.historyFinalWeightGrams != null -> state.brew.historyFinalWeightGrams.toDouble()
         else -> weight
     }
-    val canReadOutput = if (targetWeightGrams != null) {
+    val canReadOutput = if (usesAppScale) {
         scaleConnected && liveScaleWeight != null
     } else if (volumeFinish) {
         history || connected
@@ -268,7 +272,7 @@ private fun outputReading(
         else -> null
     }
     val cupFlow = cupFlowGramsPerSecond.takeIf {
-        if (targetWeightGrams != null) scaleConnected
+        if (usesAppScale) scaleConnected
         else history || state.device.smartScaleConnected
     }
     return OutputReading(value, stringResource(unit), note, cupFlow)

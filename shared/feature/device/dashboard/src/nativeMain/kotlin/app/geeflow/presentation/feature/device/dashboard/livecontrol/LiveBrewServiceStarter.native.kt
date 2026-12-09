@@ -12,7 +12,7 @@ private val localRecipes = LocalLiveRecipeStore({ null }, {})
 @Composable
 actual fun rememberLiveBrewServiceStarter(): LiveBrewServiceStarter = object : LiveBrewServiceStarter {
     override val recipes = localRecipes
-    override fun startRecipe(deviceId: Long, scaleId: String, recipe: LiveRecipeDocument): String? = "Live machine control is available only on Android."
+    override fun startRecipe(deviceId: Long, scaleId: String?, recipe: LiveRecipeDocument, demoScale: Boolean): String? = "Live machine control is available only on Android."
     override fun start(deviceId: Long, scaleId: String, settings: LiveControlSettings) =
         "Live machine control is available only on Android."
     override fun startCommandEncodingProbe(deviceId: Long, path: LiveModeProbePath, sequence: LiveModeProbeSequence) = "Live machine control is available only on Android."

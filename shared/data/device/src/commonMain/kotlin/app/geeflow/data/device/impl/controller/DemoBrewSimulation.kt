@@ -2,11 +2,13 @@ package app.geeflow.data.device.impl.controller
 
 import app.geeflow.data.brew.model.BrewDataPoint
 import app.geeflow.data.brew.model.PhaseControl
+import app.geeflow.data.device.model.DemoGrindScenario
 import kotlin.math.exp
 import kotlin.math.sin
 
 /** Illustrative pump and puck response, not a calibrated model of a particular machine. */
-internal class DemoBrewSimulation {
+internal class DemoBrewSimulation(grind: DemoGrindScenario = DemoGrindScenario.JustRight) {
+    private val resistanceMultiplier = grind.resistanceMultiplier
     private var elapsed = 0f
     private var pressure = 0f
     private var flow = 0f
@@ -20,7 +22,8 @@ internal class DemoBrewSimulation {
         elapsed += seconds
         val saturation = 1f - exp(-volume / WETTING_VOLUME)
         val extraction = 1f - exp(-weight / EXTRACTION_WEIGHT)
-        val resistance = DRY_RESISTANCE + WET_RESISTANCE * saturation - EXTRACTION_RESISTANCE * extraction
+        val resistance = (DRY_RESISTANCE + WET_RESISTANCE * saturation - EXTRACTION_RESISTANCE * extraction) *
+            resistanceMultiplier
         val target = when (control) {
             is PhaseControl.Pressure -> control.bar
             is PhaseControl.Flow -> control.millilitresPerSecond * resistance

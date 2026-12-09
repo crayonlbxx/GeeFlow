@@ -7,13 +7,24 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /** Separate local storage, deliberately outside BrewProfileRepository and its sync path. */
-class LocalLiveRecipeStore(private val read: () -> String?, private val write: (String) -> Unit) {
+class LocalLiveRecipeStore(
+    private val read: () -> String?,
+    private val write: (String) -> Unit,
+    initialRecipe: LiveRecipeDocument? = null,
+) {
     @Serializable private data class Collection(val version: Int = 1, val recipes: List<LiveRecipeDocument> = emptyList())
     private val json = Json { encodeDefaults = true }
     private val loaded = runCatching { read()?.let { json.decodeFromString<Collection>(it).also { collection -> require(collection.version == 1) } } ?: Collection() }
     val loadError: String? = loaded.exceptionOrNull()?.message
     private val mutableRecipes = MutableStateFlow(loaded.getOrNull()?.recipes.orEmpty())
     val recipes = mutableRecipes.asStateFlow()
+
+    init {
+        if (initialRecipe != null && loadError == null && recipes.value.none { it.id == initialRecipe.id }) {
+            // Keep existing recipes available if initialization cannot persist the preset.
+            runCatching { save(initialRecipe) }
+        }
+    }
 
     fun save(document: LiveRecipeDocument) {
         check(loadError == null) { "Local recipe storage could not be read; existing data has been preserved: $loadError" }

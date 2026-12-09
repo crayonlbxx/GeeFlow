@@ -22,6 +22,7 @@ import app.geeflow.data.device.model.DeviceCapability
 import app.geeflow.data.device.model.DeviceConnection
 import app.geeflow.data.device.model.DeviceConstraints
 import app.geeflow.data.device.model.DeviceState
+import app.geeflow.data.device.model.DemoGrindScenario
 import app.geeflow.data.device.model.SingleDoseGrinder
 import app.geeflow.data.device.model.SmartScale
 import app.geeflow.data.device.model.pumpTelemetry
@@ -146,8 +147,24 @@ class DemoDeviceController(
 
     private var brewJob: Job? = null
 
+    private val selectedGrind = MutableStateFlow(DemoGrindScenario.JustRight)
+    val grindScenario = selectedGrind.asStateFlow()
+    var lastStartedGrindScenario = DemoGrindScenario.JustRight
+        private set
+
+    fun selectGrindScenario(scenario: DemoGrindScenario) {
+        if (_deviceState.value.brewStatus == DeviceState.BrewStatus.Idle) selectedGrind.value = scenario
+    }
+
+    private fun newBrewSimulation(): DemoBrewSimulation {
+        val scenario = selectedGrind.value
+        lastStartedGrindScenario = scenario
+        return DemoBrewSimulation(scenario)
+    }
+
     override suspend fun startManualBrewing() {
         brewJob?.cancel()
+        val simulation = newBrewSimulation()
         val startedAt = Clock.System.now()
         _deviceState.update {
             it.copy(
@@ -163,7 +180,6 @@ class DemoDeviceController(
             )
         }
         brewJob = scope.launch {
-            val simulation = DemoBrewSimulation()
             val durationMs =
                 ((_deviceState.value.config?.manualBrewTimeSec ?: DEFAULT_BREW_TIME_SEC) * MS_PER_SECOND).toLong()
             var elapsedMs = 0L
@@ -216,6 +232,7 @@ class DemoDeviceController(
         brewJob?.cancel()
         val recordingPoints = profile.recording?.playbackPoints()
         delay(500.milliseconds)
+        val simulation = newBrewSimulation()
         val startedAt = Clock.System.now()
         _deviceState.update {
             it.copy(
@@ -231,7 +248,6 @@ class DemoDeviceController(
             )
         }
         brewJob = scope.launch {
-            val simulation = DemoBrewSimulation()
             var elapsedMs = 0L
             while (_deviceState.value.brewStatus == DeviceState.BrewStatus.Profile) {
                 delay(BREW_TICK_MS.milliseconds)
@@ -414,9 +430,18 @@ class DemoDeviceController(
     private var freeVarFlowTarget = DEFAULT_FREE_VAR_FLOW
     private var freeVarMode = FreeHandControlMode.Pressure
 
-    override suspend fun startFreeVariableBrewing(mode: FreeHandControlMode) {
+    // A live recipe starts at zero without carrying over the previous manual pressure.
+    private val recipePressureTarget = MutableStateFlow<Float?>(null)
+
+    override suspend fun startPressureBrewingAtZero() = startFreeVariableBrewing(FreeHandControlMode.Pressure, 0f)
+
+    override suspend fun startFreeVariableBrewing(mode: FreeHandControlMode) = startFreeVariableBrewing(mode, null)
+
+    private fun startFreeVariableBrewing(mode: FreeHandControlMode, initialPressure: Float?) {
         brewJob?.cancel()
         freeVarMode = mode
+        recipePressureTarget.value = initialPressure
+        val simulation = newBrewSimulation()
         val startedAt = Clock.System.now()
         _deviceState.update {
             it.copy(
@@ -434,7 +459,6 @@ class DemoDeviceController(
             )
         }
         brewJob = scope.launch {
-            val simulation = DemoBrewSimulation()
             var elapsedMs = 0L
             while (_deviceState.value.brewStatus == DeviceState.BrewStatus.FreeVariable) {
                 delay(BREW_TICK_MS.milliseconds)
@@ -442,7 +466,7 @@ class DemoDeviceController(
                 val control = if (freeVarMode == FreeHandControlMode.Flow) {
                     PhaseControl.Flow(freeVarFlowTarget)
                 } else {
-                    PhaseControl.Pressure(_deviceState.value.config?.manualBrewPressure ?: DEFAULT_FREE_VAR_PRESSURE)
+                    PhaseControl.Pressure(recipePressureTarget.value ?: _deviceState.value.config?.manualBrewPressure ?: DEFAULT_FREE_VAR_PRESSURE)
                 }
                 val point = simulation.advance(control, BREW_TICK_MS / MS_PER_SECOND)
                 _deviceState.update { it.withBrewPoint(point = point, elapsedMs = elapsedMs) }
@@ -460,6 +484,7 @@ class DemoDeviceController(
 
     override suspend fun stopFreeVariableBrewing() {
         brewJob?.cancel()
+        recipePressureTarget.value = null
         _deviceState.update { it.copy(freeHandStopRequested = true) }
         _deviceState.update {
             it.copy(
@@ -475,6 +500,10 @@ class DemoDeviceController(
     }
 
     override suspend fun setFreeBrewPressureTarget(pressure: Float) {
+        if (recipePressureTarget.value != null) {
+            recipePressureTarget.value = pressure
+            return
+        }
         _deviceState.update { state ->
             val config = state.config ?: return
             state.copy(config = config.copy(manualBrewPressure = pressure))

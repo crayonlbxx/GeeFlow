@@ -15,6 +15,8 @@ import app.geeflow.data.device.LiveTargetDiagnosticWriter
 import app.geeflow.data.device.MachineDiagnosticEventSource
 import app.geeflow.data.device.TransportTimedLiveBrewSession
 import app.geeflow.data.device.ScaleReadingSource
+import app.geeflow.data.device.impl.controller.DemoDeviceController
+import app.geeflow.data.device.model.BookooScaleFrame
 import app.geeflow.data.device.model.BrewTelemetry
 import app.geeflow.data.device.model.DeviceState
 import app.geeflow.data.device.model.withValue
@@ -24,6 +26,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -66,6 +69,8 @@ data class LiveTestSample(
     val requestedPressureBar: Float? = null,
     val commandedPressureBar: Float? = null,
     val constraints: String? = null,
+    val pumpedVolumeMl: Float? = null,
+    val brewBoilerTempC: Float? = null,
 )
 
 data class LiveTestCaptureEvent(
@@ -89,6 +94,7 @@ data class LiveTestRunState(
     val lastSample: LiveTestSample? = null,
     val samples: List<LiveTestSample> = emptyList(),
     val captureEvents: List<LiveTestCaptureEvent> = emptyList(),
+    val scaleInput: LiveRecipeScaleInput? = null,
 )
 
 /** Owns experimental live pressure shots independently of the test screen lifecycle. */
@@ -111,6 +117,7 @@ class LiveBrewTestCoordinator(
         recipe: LiveTestRecipe,
         settings: LiveControlSettings,
         executionScope: CoroutineScope = scope,
+        scaleInput: LiveRecipeScaleInput = LiveRecipeScaleInput.Bookoo,
     ) = mutex.withLock {
         check(runJob?.isActive != true && !state.value.stopPending) { "A live test is already active" }
         cancelSettledWeightJob()
@@ -122,17 +129,32 @@ class LiveBrewTestCoordinator(
             val machine = controller.deviceState.value
             check(machine.connectionStatus == DeviceState.ConnectionStatus.Connected) { "Connect to the machine first" }
             check(machine.brewStatus == DeviceState.BrewStatus.Idle) { "Machine must be idle" }
-            check(machine.pressure != null && machine.flowRate != null) { "Machine pressure and flow readings are required" }
-            check(machine.telemetryTime?.let { (Clock.System.now() - it).inWholeMilliseconds <= TELEMETRY_STALE_MILLIS } == true) {
-                "Machine telemetry is stale. Wait for fresh pressure and flow readings."
+            val feedbackDocument = recipe.document?.takeIf { it.usesAdaptiveFeedback }
+            val adaptive = feedbackDocument != null
+            val runSettings = feedbackDocument?.controlSettings() ?: settings
+            val demo = controller is DemoDeviceController
+            check(scaleInput == LiveRecipeScaleInput.Bookoo || recipe.document?.requiresScaleFeedback == false) { "Connect the BOOKOO scale first" }
+            check(scaleInput != LiveRecipeScaleInput.Demo || demo) { "Simulated cup weight is available only on Demo" }
+            if (!demo) {
+                check(machine.pressure?.isFinite() == true && machine.flowRate?.isFinite() == true) {
+                    "Machine pressure and flow readings are required"
+                }
+                check(machine.telemetryTime?.let { (Clock.System.now() - it).inWholeMilliseconds in 0..TELEMETRY_STALE_MILLIS } == true) {
+                    "Machine telemetry is stale. Wait for fresh pressure and flow readings."
+                }
             }
-            val reading = scale.state.value.reading
-            check(scale.state.value.connected && reading != null) { "Connect the BOOKOO scale first" }
-            check((Clock.System.now() - reading.receivedAt).inWholeMilliseconds <= SCALE_STALE_MILLIS) {
-                "Scale data is stale. Wait for a fresh reading."
+            if (adaptive && !demo) {
+                check(machine.pressure!! < AdaptiveFeedbackRecipe.freezeBar) { "Wait for machine pressure to fall before starting." }
             }
-            check(kotlin.math.abs(reading.frame.weightGrams) <= START_WEIGHT_TOLERANCE_GRAMS) {
-                "Tare the scale and place an empty cup before starting."
+            if (scaleInput == LiveRecipeScaleInput.Bookoo) {
+                val reading = scale.state.value.reading
+                check(scale.state.value.connected && reading != null) { "Connect the BOOKOO scale first" }
+                check(reading.monotonicMark.elapsedNow().inWholeMilliseconds in 0..SCALE_STALE_MILLIS) {
+                    "Scale data is stale. Wait for a fresh reading."
+                }
+                check(kotlin.math.abs(reading.frame.weightGrams) <= START_WEIGHT_TOLERANCE_GRAMS) {
+                    "Tare the scale and place an empty cup before starting."
+                }
             }
             check(controller.profilingCapabilities.livePressure.containsKey(PressureLocation.Pump)) {
                 "Pump pressure control is unavailable on this model"
@@ -142,11 +164,14 @@ class LiveBrewTestCoordinator(
                 deviceId = deviceId,
                 mode = LiveTestMode.LiveControl,
                 active = true,
-                settings = settings,
+                settings = runSettings,
+                scaleInput = scaleInput,
                 recipeSnapshot = recipe.document?.let(LiveRecipeJson::encode),
-                captureEvents = initialCaptureEvents(deviceId, LiveTestMode.LiveControl, recipe, settings),
+                captureEvents = initialCaptureEvents(deviceId, LiveTestMode.LiveControl, recipe, runSettings),
             )
-            runJob = executionScope.launch { run(controller, recipe, settings, LiveTestMode.LiveControl) }
+            runJob = executionScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                run(controller, recipe, runSettings, LiveTestMode.LiveControl, scaleInput)
+            }
         } catch (error: Exception) {
             execution.endExternalControl(deviceId)
             throw error
@@ -375,7 +400,8 @@ class LiveBrewTestCoordinator(
             if (state.value.deviceId != deviceId || !state.value.active && !state.value.stopPending) return false
             runJob
         }
-        job?.cancelAndJoin()
+        job?.cancel(CancellationException("user_stop"))
+        job?.join()
         return true
     }
 
@@ -1068,6 +1094,7 @@ class LiveBrewTestCoordinator(
         recipe: LiveTestRecipe,
         settings: LiveControlSettings,
         mode: LiveTestMode,
+        scaleInput: LiveRecipeScaleInput = LiveRecipeScaleInput.Bookoo,
     ) {
         val runId = requireNotNull(state.value.runId)
         var session: LiveBrewSession? = null
@@ -1082,13 +1109,19 @@ class LiveBrewTestCoordinator(
         var pressureResponseCaptured = false
         val startedAt = Clock.System.now()
         val clock = TimeSource.Monotonic.markNow()
-        val genericEngine = recipe.document?.let { LiveRecipeEngine(LiveRecipeCompiler.compile(it)) }
+        val adaptive = recipe.document?.usesAdaptiveFeedback == true
+        val useBookoo = scaleInput == LiveRecipeScaleInput.Bookoo
+        val useWeight = scaleInput != LiveRecipeScaleInput.None
+        val genericEngine = recipe.document?.let { document ->
+            LiveRecipeEngine(LiveRecipeCompiler.compile(if (useWeight) document else document.withoutScaleExits()), useWeight)
+        }
         val commandGate = LiveTargetCommandGate(settings.commandIntervalMillis)
         try {
             // Capture collectors outlive the control loop when a link drops, so the scale can
             // keep recording while stop verification waits for reconnection.
             val captureScope = scope
-            scaleCaptureJob = captureScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            captureEvent("scale_input", 0, mapOf("source" to scaleInput.name))
+            if (useBookoo) scaleCaptureJob = captureScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 scale.packets.collect { packet ->
                     if (packet.receivedAt < startedAt) return@collect
                     captureEvent(
@@ -1117,39 +1150,48 @@ class LiveBrewTestCoordinator(
                 }
             }
             val initial = controller.deviceState.value
-            val initialReading = scale.state.value.reading
+            val initialReading = scale.state.value.reading.takeIf { useBookoo }
             val scaleSamples = MutableStateFlow(
                 initialReading?.let {
-                    DerivedScaleSample(it, atMillis = -it.monotonicMark.elapsedNow().inWholeMilliseconds)
+                    DerivedScaleSample(it, atMillis = (it.monotonicMark - clock).inWholeMilliseconds)
                 },
             )
             val machineSamples = MutableStateFlow(initial to -(initial.telemetryTime?.let { (Clock.System.now() - it).inWholeMilliseconds } ?: 0L))
-            scaleSamplesJob = captureScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                val estimator = CupFlowEstimator(windowMillis = 1_000L, minimumWindowMillis = 500L)
-                var baseline = initialReading
-                var guard = initialReading?.let { LiveScaleSampleGuard(it.frame) }
-                var sequence = 0L
-                scale.readings.collect { reading ->
-                    if (baseline?.let { reading.monotonicMark < it.monotonicMark } == true) return@collect
-                    if (baseline == null) {
-                        baseline = reading
-                        guard = LiveScaleSampleGuard(reading.frame)
-                    }
-                    val at = clock.elapsedNow().inWholeMilliseconds - reading.monotonicMark.elapsedNow().inWholeMilliseconds
-                    val invalid = guard?.accept(reading.frame)
-                    val flow = if (invalid == null) estimator.add(at, reading.frame.weightGrams) else { estimator.reset(); null }
-                    scaleSamples.value = DerivedScaleSample(reading, flow, at, invalid, ++sequence)
-                    captureEvent("scale_measurement", at, mapOf("weight_g" to reading.frame.weightGrams.toString(), "cup_flow_g_per_s" to flow.toString(), "sample_at_ms" to at.toString(), "invalid" to invalid?.name.orEmpty()), reading.receivedAt, runId)
-                }
+            val estimator = CupFlowEstimator(windowMillis = 1_000L, minimumWindowMillis = 500L, clampNegativeSlope = adaptive)
+            var guard = initialReading?.let { LiveScaleSampleGuard(it.frame) }
+            var sequence = 0L
+            fun acceptScale(reading: BookooScaleReading) {
+                if (initialReading?.let { reading.monotonicMark < it.monotonicMark } == true) return
+                if (guard == null) guard = LiveScaleSampleGuard(reading.frame)
+                val at = (reading.monotonicMark - clock).inWholeMilliseconds
+                val invalid = guard?.accept(reading.frame)
+                val flow = if (invalid == null) estimator.add(at, reading.frame.weightGrams) else { estimator.reset(); null }
+                scaleSamples.value = DerivedScaleSample(reading, flow, at, invalid, ++sequence)
+                captureEvent("scale_measurement", at, mapOf(
+                    "weight_g" to reading.frame.weightGrams.toString(), "cup_flow_g_per_s" to flow.toString(),
+                    "sample_at_ms" to at.toString(), "invalid" to invalid?.name.orEmpty(),
+                    "simulated" to (scaleInput == LiveRecipeScaleInput.Demo).toString(),
+                ), reading.receivedAt, runId)
+            }
+            if (useBookoo) scaleSamplesJob = captureScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                scale.readings.collect(::acceptScale)
             }
             machineSamplesJob = captureScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 var previous = initial.telemetryTime
                 controller.deviceState.collect { sample ->
-                    if (sample.telemetryTime != null && sample.telemetryTime != previous) {
-                        previous = sample.telemetryTime
+                    val telemetryTime = sample.telemetryTime
+                    if (telemetryTime != null && telemetryTime != previous) {
+                        previous = telemetryTime
                         val at = clock.elapsedNow().inWholeMilliseconds
+                        if (scaleInput == LiveRecipeScaleInput.Demo && controller.profiles.isLiveSessionActive(sample)) {
+                            sample.weight?.let { weight ->
+                                acceptScale(BookooScaleReading(
+                                    BookooScaleFrame(at, weight, sample.weightRate ?: 0f, 100), telemetryTime, "",
+                                ))
+                            }
+                        }
                         machineSamples.value = sample to at
-                        captureEvent("machine_measurement", at, mapOf("pressure_bar" to sample.pressure.toString(), "flow_ml_per_s" to sample.flowRate.toString(), "sample_at_ms" to at.toString()))
+                        captureEvent("machine_measurement", at, mapOf("pressure_bar" to sample.pressure.toString(), "flow_ml_per_s" to sample.flowRate.toString(), "volume_ml" to sample.volume.toString(), "sample_at_ms" to at.toString()))
                     }
                 }
             }
@@ -1160,7 +1202,12 @@ class LiveBrewTestCoordinator(
                     withTimeout(TELEMETRY_STALE_MILLIS.milliseconds) { controller.settings.setBrewTemperature(temperature) }
                     captureEvent("constant_temperature_set", 0, mapOf("boiler_setpoint_c" to temperature.toString()))
                 }
-                session = controller.profiles.openLiveSession(initialPressure(recipe))
+                session = withTimeout(TELEMETRY_STALE_MILLIS.milliseconds) {
+                    controller.profiles.openLiveSession(initialPressure(recipe))
+                }
+                if (controller is DemoDeviceController) {
+                    captureEvent("demo_grind", 0, mapOf("scenario" to controller.lastStartedGrindScenario.name))
+                }
             }
             val engine = LiveTestProgramEngine(recipe, settings)
             recipe.profile.finishCondition.let { condition ->
@@ -1180,12 +1227,18 @@ class LiveBrewTestCoordinator(
 
             if (mode == LiveTestMode.LiveControl) {
                 withTimeout(TELEMETRY_STALE_MILLIS.milliseconds) {
-                    controller.deviceState.first { it.telemetryTime != oldTelemetry && controller.profiles.isLiveSessionActive(it) }
+                    machineSamples.first { (sample, _) ->
+                        sample.telemetryTime != oldTelemetry && controller.profiles.isLiveSessionActive(sample)
+                    }
                 }
             }
 
             while (currentCoroutineContext().isActive) {
                 val machine = controller.deviceState.value
+                // Timestamp the evaluation after taking its snapshots. A collector can
+                // publish a newer sample while the runner is between reads.
+                val (machineSample, sampleAt) = machineSamples.value
+                val derived = scaleSamples.value
                 val elapsed = clock.elapsedNow().inWholeMilliseconds
                 if (machine.connectionStatus != DeviceState.ConnectionStatus.Connected) {
                     if (!machineLinkLossCaptured) {
@@ -1195,11 +1248,15 @@ class LiveBrewTestCoordinator(
                     error("Machine disconnected")
                 }
                 controller.requireReady(requireNotNull(state.value.deviceId))
+                if (mode == LiveTestMode.LiveControl && machine.brewStatus == DeviceState.BrewStatus.Idle) {
+                    reason = "machine_stop"
+                    break
+                }
                 if (mode == LiveTestMode.LiveControl && !controller.profiles.isLiveSessionActive(machine)) {
                     error("Machine control mode changed")
                 }
-                if (mode == LiveTestMode.LiveControl && machine.brewStatus == DeviceState.BrewStatus.Idle) {
-                    reason = "machine_stop"
+                if (adaptive && machine.pressure?.let { it >= AdaptiveFeedbackRecipe.stopBar } == true) {
+                    reason = "pressure_limit"
                     break
                 }
                 val telemetryAt = machine.telemetryTime
@@ -1227,7 +1284,6 @@ class LiveBrewTestCoordinator(
                 }
                 if (telemetryFreshAt.elapsedNow().inWholeMilliseconds > TELEMETRY_STALE_MILLIS) error("Machine telemetry became stale")
 
-                val derived = scaleSamples.value
                 freshScaleMeasurement = derived != null && derived.sequence != lastScaleSequence && derived.flow != null
                 if (derived != null) lastScaleSequence = derived.sequence
                 val scaleReading = derived?.reading
@@ -1238,7 +1294,19 @@ class LiveBrewTestCoordinator(
                     mutableState.update { it.copy(fallbackStatus = "scale_invalid:${derived.invalid}") }
                     captureEvent("scale_invalid", elapsed, mapOf("reason" to derived.invalid.name))
                 }
-                if (scaleReading == null) {
+                val scaleDisconnected = useBookoo && !scale.state.value.connected
+                if (adaptive && useWeight &&
+                    (!scaleDataValid || scaleDisconnected ||
+                        scaleAge == null || scaleAge !in 0..SCALE_STALE_MILLIS)
+                ) {
+                    reason = if (scaleDataValid) "scale_lost" else "scale_invalid"
+                    if (scaleDataValid) mutableState.update {
+                        it.copy(fallbackStatus = if (scaleDisconnected) "scale_disconnected" else "scale_stale")
+                    }
+                    captureEvent(reason, elapsed, mapOf("scale_age_ms" to scaleAge.toString()))
+                    break
+                }
+                if (useWeight && scaleReading == null) {
                     if (mode != LiveTestMode.PassiveCapture) {
                         captureEvent("scale_link_lost", elapsed, mapOf("simulated" to "false"))
                         error("No valid BOOKOO weight packet. Passive capture can record unsupported packets.")
@@ -1257,7 +1325,7 @@ class LiveBrewTestCoordinator(
                     scaleAge ?: Long.MAX_VALUE,
                     elapsed,
                     SCALE_STALE_MILLIS,
-                ).takeUnless { mode == LiveTestMode.PassiveCapture }
+                ).takeUnless { mode == LiveTestMode.PassiveCapture || adaptive || !useWeight }
                 if (fallbackStart != null) {
                     if (fallbackStartedAt == null) {
                         fallbackStartedAt = fallbackStart
@@ -1294,7 +1362,7 @@ class LiveBrewTestCoordinator(
                         lastCommandElapsed = elapsed
                     }
                     recordSample(
-                        elapsed, machine, scaleReading.frame.weightGrams, cupFlow,
+                        elapsed, machine, requireNotNull(scaleReading).frame.weightGrams, cupFlow,
                         scaleReading.frame.reportedFlowGramsPerSecond, lastPressure, state.value.phaseId,
                         scaleReading.receivedAt, scaleAge,
                     )
@@ -1307,17 +1375,18 @@ class LiveBrewTestCoordinator(
                         machine.pressure?.let { put(BrewMetric.PumpPressure, it) }
                         machine.flowRate?.let { put(BrewMetric.PumpFlow, it) }
                         machine.volume?.let { put(BrewMetric.PumpedVolume, it) }
-                        put(BrewMetric.CupWeight, scaleReading.frame.weightGrams)
+                        scaleReading?.let { put(BrewMetric.CupWeight, it.frame.weightGrams) }
                     },
                 )
                 val genericOutput = genericEngine?.let { runtime ->
-                    val (sample, at) = machineSamples.value
                     runtime.tick(elapsed, RecipeMeasurements(buildMap {
-                        sample.pressure?.let { put(RecipeMetric.Pressure, TimedRecipeValue(it, at)) }
-                        sample.flowRate?.let { put(RecipeMetric.MachineFlow, TimedRecipeValue(it, at)) }
-                        sample.volume?.let { put(RecipeMetric.Volume, TimedRecipeValue(it, at)) }
-                        put(RecipeMetric.Weight, TimedRecipeValue(scaleReading.frame.weightGrams, derived.atMillis))
-                        derived.flow?.let { put(RecipeMetric.CupFlow, TimedRecipeValue(it, derived.atMillis)) }
+                        machineSample.pressure?.let { put(RecipeMetric.Pressure, TimedRecipeValue(it, sampleAt)) }
+                        machineSample.flowRate?.let { put(RecipeMetric.MachineFlow, TimedRecipeValue(it, sampleAt)) }
+                        machineSample.volume?.let { put(RecipeMetric.Volume, TimedRecipeValue(it, sampleAt)) }
+                        derived?.let {
+                            put(RecipeMetric.Weight, TimedRecipeValue(it.reading.frame.weightGrams, it.atMillis))
+                            it.flow?.let { flow -> put(RecipeMetric.CupFlow, TimedRecipeValue(flow, it.atMillis)) }
+                        }
                     }))
                 }
                 genericOutput?.events?.forEach { captureEvent(it.type, elapsed, it.fields) }
@@ -1338,7 +1407,7 @@ class LiveBrewTestCoordinator(
                 }
                 output.finish?.let {
                     reason = it
-                    if (it == "global_weight") {
+                    if (it == "global_weight" && scaleReading != null) {
                         val weightTarget = recipe.document?.settings?.yieldGrams
                             ?: (recipe.profile.finishCondition as? app.geeflow.data.brew.model.Condition.Weight)?.target
                         captureEvent(
@@ -1376,11 +1445,16 @@ class LiveBrewTestCoordinator(
                     val writeNeeded = target != lastSent || activeSession.requiresContinuousUpdates
                     val dispatchTarget = if (writeNeeded) commandGate.offer(target, elapsed) else null
                     if (dispatchTarget != null) {
-                        val limited = dispatchTarget.withSlewLimit(lastPressure, elapsed - lastCommandElapsed, settings)
-                        val sent = transmitTarget(activeSession, limited, elapsed)
+                        val limited = if (adaptive && dispatchTarget is PhaseControl.Pressure) {
+                            dispatchTarget.copy(bar = AdaptiveFeedbackRecipe.upwardTarget(
+                                dispatchTarget.bar, lastPressure, elapsed - lastCommandElapsed, controller.profilingCapabilities,
+                            ))
+                        } else dispatchTarget.withSlewLimit(lastPressure, elapsed - lastCommandElapsed, settings)
+                        val sent = transmitTarget(activeSession, limited, elapsed, if (adaptive) 750L else TELEMETRY_STALE_MILLIS)
                         when (val actual = sent.target) {
                             is PhaseControl.Pressure -> {
                                 lastPressure = actual.bar
+                                genericEngine?.pressureSent(actual.bar, elapsed)
                                 lastPressureBeforeCommand = machine.pressure
                                 lastPressureCommandSentAt = sent.sentAt
                                 pressureResponseCaptured = false
@@ -1395,12 +1469,12 @@ class LiveBrewTestCoordinator(
                 recordSample(
                     elapsed,
                     machine,
-                    scaleReading.frame.weightGrams,
+                    scaleReading?.frame?.weightGrams,
                     cupFlow,
-                    scaleReading.frame.reportedFlowGramsPerSecond,
+                    scaleReading?.frame?.reportedFlowGramsPerSecond,
                     (target as? PhaseControl.Pressure)?.bar,
                     output.phaseId,
-                    requireNotNull(scaleReading).receivedAt,
+                    scaleReading?.receivedAt,
                     scaleAge,
                     genericOutput?.requestedTarget,
                     genericOutput?.targetUnit?.name,
@@ -1414,6 +1488,8 @@ class LiveBrewTestCoordinator(
                 }
                 delay(EVALUATION_INTERVAL_MILLIS.milliseconds)
             }
+        } catch (_: TimeoutCancellationException) {
+            reason = "control_timeout"
         } catch (error: CancellationException) {
             reason = error.message ?: "user_stop"
         } catch (error: Exception) {
@@ -1431,7 +1507,7 @@ class LiveBrewTestCoordinator(
             } else true
             if (!stopped) captureEvent("stop_unconfirmed", null, mapOf("reason" to reason))
             val confirmedAt = Clock.System.now()
-            val confirmationReading = scale.state.value.reading?.takeIf { scale.state.value.connected }
+            val confirmationReading = scale.state.value.reading?.takeIf { useBookoo && scale.state.value.connected }
             captureEvent(
                 "stop_confirmation",
                 null,
@@ -1452,12 +1528,11 @@ class LiveBrewTestCoordinator(
                     scaleSamplesJob?.cancelAndJoin()
                 }
             }
-            val finalScaleWeight = scale.state.value.reading?.takeIf { scale.state.value.connected }?.frame?.weightGrams
             captureEvent("run_ended", null, mapOf("reason" to reason, "stop_confirmed" to stopped.toString()))
             mutableState.update { it.copy(active = false, stopPending = !stopped, message = reason) }
             if (stopped) {
-                state.value.deviceId?.let { execution.endExternalControl(it) }
-                if (mode == LiveTestMode.LiveControl) {
+                withContext(NonCancellable) { state.value.deviceId?.let { execution.endExternalControl(it) } }
+                if (mode == LiveTestMode.LiveControl && useBookoo) {
                     scheduleSettledWeight(
                         runId,
                         recipe.document?.settings?.yieldGrams
@@ -1467,7 +1542,7 @@ class LiveBrewTestCoordinator(
                     )
                 }
             } else {
-                retryStop(controller, session, startedAt, scaleCaptureJob, scaleSamplesJob, recipe, runId)
+                retryStop(controller, startedAt, scaleCaptureJob, scaleSamplesJob, recipe, runId, useBookoo)
             }
         }
     }
@@ -1518,7 +1593,10 @@ class LiveBrewTestCoordinator(
         }
     }
 
-    private suspend fun transmitTarget(session: LiveBrewSession, target: PhaseControl, elapsedMillis: Long): DispatchedTarget {
+    private suspend fun transmitTarget(
+        session: LiveBrewSession, target: PhaseControl, elapsedMillis: Long,
+        timeoutMillis: Long = TELEMETRY_STALE_MILLIS,
+    ): DispatchedTarget {
         val id = ++commandSequence
         val enqueuedAt = Clock.System.now()
         captureEvent(
@@ -1529,7 +1607,7 @@ class LiveBrewTestCoordinator(
         )
         var dispatchedAt: Instant? = null
         try {
-            val sent = withTimeout(TELEMETRY_STALE_MILLIS.milliseconds) {
+            val sent = withTimeout(timeoutMillis.milliseconds) {
                 val onTransportSend = {
                     val stamp = Clock.System.now()
                     dispatchedAt = stamp
@@ -1591,6 +1669,8 @@ class LiveBrewTestCoordinator(
             elapsed, machine.telemetryTime, scaleReceivedAt, machineAge, scaleAgeMillis,
             phaseId, machine.pressure, machine.flowRate, weight, cupFlow, reportedFlow, target,
             requestedControlValue, requestedControlUnit, requestedPressureBar, commandedPressureBar, constraints,
+            pumpedVolumeMl = machine.volume,
+            brewBoilerTempC = machine.brewBoilerTemp,
         )
         mutableState.update { current ->
             val fields = mapOf(
@@ -1601,6 +1681,8 @@ class LiveBrewTestCoordinator(
                 "phase_id" to phaseId.orEmpty(),
                 "pressure_bar" to machine.pressure?.toString().orEmpty(),
                 "machine_flow_ml_per_s" to machine.flowRate?.toString().orEmpty(),
+                "pumped_volume_ml" to machine.volume?.toString().orEmpty(),
+                "brew_boiler_temp_c" to machine.brewBoilerTemp?.toString().orEmpty(),
                 "weight_g" to weight?.toString().orEmpty(),
                 "derived_cup_flow_g_per_s" to cupFlow?.toString().orEmpty(),
                 "reported_cup_flow_g_per_s" to reportedFlow?.toString().orEmpty(),
@@ -1647,12 +1729,12 @@ class LiveBrewTestCoordinator(
 
     private fun retryStop(
         controller: DeviceController,
-        session: LiveBrewSession?,
         startedAt: Instant,
         scaleCaptureJob: Job?,
         scaleSamplesJob: Job?,
         recipe: LiveTestRecipe,
         runId: Long,
+        useBookoo: Boolean,
     ) {
         scope.launch {
             while (currentCoroutineContext().isActive && state.value.stopPending) {
@@ -1663,7 +1745,7 @@ class LiveBrewTestCoordinator(
                     captureEvent("machine_reconnected", null, mapOf("source" to "connection_observed"), runId = runId)
                 }
                 captureEvent("stop_verification_retry", null, mapOf("source" to if (hasLinkLoss) "after_reconnect" else "retry"), runId = runId)
-                if (confirmStop(controller, session, startedAt) {
+                if (confirmStop(controller, null, startedAt) {
                     captureEvent(
                         "reconnect_stop_request",
                         null,
@@ -1674,7 +1756,7 @@ class LiveBrewTestCoordinator(
                     captureEvent("fresh_idle_confirmation", null, mapOf("source" to "machine_status"), runId = runId)
                     mutableState.update { if (it.runId == runId) it.copy(stopPending = false) else it }
                     state.value.deviceId?.let { execution.endExternalControl(it) }
-                    scheduleSettledWeight(
+                    if (useBookoo) scheduleSettledWeight(
                         runId,
                         recipe.document?.settings?.yieldGrams
                             ?: (recipe.profile.finishCondition as? app.geeflow.data.brew.model.Condition.Weight)?.target,
