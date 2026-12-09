@@ -36,8 +36,6 @@ internal fun DashboardBrewButton(
     viewState: DeviceDashboardViewState,
     onEvent: (DeviceDashboardEvent) -> Unit,
     modifier: Modifier = Modifier,
-    targetWeightGrams: Float? = null,
-    stopAtYield: Boolean = false,
     onStartLiveRecipe: (() -> Unit)? = null,
     startEnabled: Boolean = true,
 ) {
@@ -85,7 +83,7 @@ internal fun DashboardBrewButton(
         sideActions = actions,
         onHeroButtonClick = {
             if (onStartLiveRecipe != null) onStartLiveRecipe()
-            else onEvent(DeviceDashboardEvent.BrewClicked(targetWeightGrams, stopAtYield))
+            else onEvent(DeviceDashboardEvent.BrewClicked())
         },
         onStopClick = { onEvent(DeviceDashboardEvent.StopBrewClicked) },
         modifier = modifier.fillMaxWidth(),
@@ -99,8 +97,6 @@ internal fun DashboardBrewControlsRail(
     viewState: DeviceDashboardViewState,
     onEvent: (DeviceDashboardEvent) -> Unit,
     modifier: Modifier = Modifier,
-    targetWeightGrams: Float? = null,
-    stopAtYield: Boolean = false,
     onStartLiveRecipe: (() -> Unit)? = null,
     onStopLiveRecipe: (() -> Unit)? = null,
     liveStopPending: Boolean = false,
@@ -145,7 +141,7 @@ internal fun DashboardBrewControlsRail(
                     onStopLiveRecipe != null -> onStopLiveRecipe()
                     active -> onEvent(DeviceDashboardEvent.StopBrewClicked)
                     onStartLiveRecipe != null -> onStartLiveRecipe()
-                    else -> onEvent(DeviceDashboardEvent.BrewClicked(targetWeightGrams, stopAtYield))
+                    else -> onEvent(DeviceDashboardEvent.BrewClicked())
                 }
             },
             enabled = if (active) !liveStopPending else idle && startEnabled,

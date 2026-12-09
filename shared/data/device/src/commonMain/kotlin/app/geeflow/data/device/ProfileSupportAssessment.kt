@@ -18,7 +18,7 @@ import app.geeflow.data.device.model.requiredMetrics
 fun DeviceController.assessProfile(
     profile: BrewProfile,
     checkAvailability: Boolean = false,
-    weightFinishHandledByAppCutoff: Boolean = false,
+    weightFinishHandledByExternalScale: Boolean = false,
 ): ProfileSupport {
     try {
         profile.program.validate()
@@ -37,7 +37,7 @@ fun DeviceController.assessProfile(
     }
     val programMetrics = profile.copy(finishCondition = null).requiredMetrics()
     val externallyHandledFinishMetrics = if (
-        weightFinishHandledByAppCutoff && profile.finishCondition is Condition.Weight &&
+        weightFinishHandledByExternalScale && profile.finishCondition is Condition.Weight &&
         app.geeflow.data.brew.model.BrewMetric.CupWeight !in programMetrics
     ) {
         setOf(app.geeflow.data.brew.model.BrewMetric.CupWeight)

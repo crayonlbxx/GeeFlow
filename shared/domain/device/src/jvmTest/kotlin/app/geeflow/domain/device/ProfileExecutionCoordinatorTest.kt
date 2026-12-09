@@ -145,9 +145,9 @@ class ProfileExecutionCoordinatorTest {
     }
 
     @Test
-    fun `app yield cutoff replaces a volume finish with the selected weight target`() = runBlocking {
+    fun `scale feedback ends a profile at its own weight finish`() = runBlocking {
         val fixture = Fixture()
-        val profile = fixture.profile.copy(finishCondition = Condition.Volume(60f))
+        val profile = fixture.profile.copy(finishCondition = Condition.Weight(30f))
         fixture.device.update {
             it.copy(
                 smartScale = SmartScale("Machine scale", true),
@@ -155,9 +155,9 @@ class ProfileExecutionCoordinatorTest {
                 telemetryTime = Clock.System.now(),
             )
         }
-        val cutoff = AppWeightCutoff(
+        val cutoff = ProfileWeightStop(
             targetGrams = 30f,
-            source = WeightCutoffSource.MachineScale,
+            source = WeightStopSource.MachineScale,
             bookooConnected = { false },
             bookooReading = { null },
         )
@@ -168,7 +168,7 @@ class ProfileExecutionCoordinatorTest {
             fixture.device.update { it.copy(weight = 30f, telemetryTime = Clock.System.now()) }
             withTimeout(4_000) { fixture.coordinator.state.first { !it.active } }
 
-            assertEquals("app_weight_goal", fixture.coordinator.state.value.trace?.endReason)
+            assertEquals("profile_weight_stop", fixture.coordinator.state.value.trace?.endReason)
             assertEquals(Condition.Weight(30f), fixture.coordinator.state.value.trace?.profile?.finishCondition)
             assertEquals(30f, fixture.coordinator.state.value.trace?.finalScaleWeightGrams)
             assertEquals(1, fixture.stops)
@@ -178,9 +178,9 @@ class ProfileExecutionCoordinatorTest {
     }
 
     @Test
-    fun `app weight cutoff wins when volume and cup yield qualify together`() = runBlocking {
+    fun `profile weight finish remains the only selected finish condition`() = runBlocking {
         val fixture = Fixture()
-        val profile = fixture.profile.copy(finishCondition = Condition.Volume(60f))
+        val profile = fixture.profile.copy(finishCondition = Condition.Weight(30f))
         fixture.device.update {
             it.copy(
                 smartScale = SmartScale("Machine scale", true),
@@ -188,7 +188,7 @@ class ProfileExecutionCoordinatorTest {
                 telemetryTime = Clock.System.now(),
             )
         }
-        val cutoff = AppWeightCutoff(30f, WeightCutoffSource.MachineScale, { false }, { null })
+        val cutoff = ProfileWeightStop(30f, WeightStopSource.MachineScale, { false }, { null })
 
         try {
             fixture.coordinator.start(1, profile, cutoff)
@@ -198,7 +198,7 @@ class ProfileExecutionCoordinatorTest {
             }
             withTimeout(4_000) { fixture.coordinator.state.first { !it.active } }
 
-            assertEquals("app_weight_goal", fixture.coordinator.state.value.trace?.endReason)
+            assertEquals("profile_weight_stop", fixture.coordinator.state.value.trace?.endReason)
             assertEquals(Condition.Weight(30f), fixture.coordinator.state.value.trace?.profile?.finishCondition)
             assertEquals(1, fixture.stops)
         } finally {
@@ -207,22 +207,22 @@ class ProfileExecutionCoordinatorTest {
     }
 
     @Test
-    fun `stale selected scale falls back to the programmed recipe timing`() = runBlocking {
+    fun `stale scale falls back to the programmed recipe timing`() = runBlocking {
         val fixture = Fixture()
         val reading = BookooScaleReading(
             BookooScaleFrame(1_000, 0f, 0f, 100),
             Clock.System.now() - 1_500.milliseconds,
             "",
         )
-        val cutoff = AppWeightCutoff(
+        val cutoff = ProfileWeightStop(
             30f,
-            WeightCutoffSource.Bookoo,
+            WeightStopSource.Bookoo,
             bookooConnected = { true },
             bookooReading = { reading },
         )
 
         try {
-            fixture.coordinator.start(1, fixture.profile.copy(finishCondition = Condition.Volume(60f)), cutoff)
+            fixture.coordinator.start(1, fixture.profile.copy(finishCondition = Condition.Weight(30f)), cutoff)
             withTimeout(4_000) { fixture.coordinator.state.first { !it.active } }
 
             assertEquals("program_complete", fixture.coordinator.state.value.trace?.endReason)
@@ -233,9 +233,9 @@ class ProfileExecutionCoordinatorTest {
     }
 
     @Test
-    fun `manual stop racing the cup cutoff sends one stop and retains final scale weight`() = runBlocking {
+    fun `manual stop racing the profile weight stop sends one stop and retains final scale weight`() = runBlocking {
         val fixture = Fixture()
-        val profile = fixture.profile.copy(finishCondition = Condition.Volume(60f))
+        val profile = fixture.profile.copy(finishCondition = Condition.Weight(30f))
         fixture.device.update {
             it.copy(
                 smartScale = SmartScale("Machine scale", true),
@@ -243,7 +243,7 @@ class ProfileExecutionCoordinatorTest {
                 telemetryTime = Clock.System.now(),
             )
         }
-        val cutoff = AppWeightCutoff(30f, WeightCutoffSource.MachineScale, { false }, { null })
+        val cutoff = ProfileWeightStop(30f, WeightStopSource.MachineScale, { false }, { null })
 
         try {
             fixture.coordinator.start(1, profile, cutoff)
@@ -390,21 +390,21 @@ class ProfileExecutionCoordinatorTest {
     }
 
     @Test
-    fun `native volume profile keeps firmware execution and app weight cutoff stops it`() = runBlocking {
+    fun `native profile keeps firmware execution and scale monitors its weight finish`() = runBlocking {
         val fixture = Fixture()
         val profile = BrewProfile(
             userId = 1,
-            name = "Native volume",
+            name = "Native weight",
             description = "",
             program = BrewProgram.Phases(
                 listOf(BrewPhase("phase", control = PhaseControl.Pressure(6f), maximumDurationMillis = 5_000)),
             ),
-            finishCondition = Condition.Volume(60f),
+            finishCondition = Condition.Weight(30f),
         )
         fixture.device.update {
             it.copy(smartScale = SmartScale("Machine scale", true), weight = 0f, telemetryTime = Clock.System.now())
         }
-        val cutoff = AppWeightCutoff(30f, WeightCutoffSource.MachineScale, { false }, { null })
+        val cutoff = ProfileWeightStop(30f, WeightStopSource.MachineScale, { false }, { null })
 
         try {
             fixture.coordinator.start(1, profile, cutoff)
@@ -415,14 +415,14 @@ class ProfileExecutionCoordinatorTest {
             assertEquals(1, fixture.nativeStarts)
             assertEquals(1, fixture.stops)
             assertTrue(fixture.writes.value.isEmpty())
-            assertEquals("app_weight_goal", fixture.coordinator.state.value.trace?.endReason)
+            assertEquals("profile_weight_stop", fixture.coordinator.state.value.trace?.endReason)
         } finally {
             fixture.scope.cancel()
         }
     }
 
     @Test
-    fun `BOOKOO cutoff stops a weight recipe before its own finish without a machine scale`() = runBlocking {
+    fun `BOOKOO scale reaches the profile weight finish without a machine scale`() = runBlocking {
         val fixture = Fixture()
         var scaleWeight = 0f
         var scaleAt = Clock.System.now()
@@ -433,11 +433,11 @@ class ProfileExecutionCoordinatorTest {
             program = BrewProgram.Phases(
                 listOf(BrewPhase("phase", control = PhaseControl.Pressure(6f), maximumDurationMillis = 5_000)),
             ),
-            finishCondition = Condition.Weight(60f),
+            finishCondition = Condition.Weight(30f),
         )
-        val cutoff = AppWeightCutoff(
+        val cutoff = ProfileWeightStop(
             targetGrams = 30f,
-            source = WeightCutoffSource.Bookoo,
+            source = WeightStopSource.Bookoo,
             bookooConnected = { true },
             bookooReading = {
                 BookooScaleReading(
@@ -457,7 +457,7 @@ class ProfileExecutionCoordinatorTest {
 
             assertEquals(1, fixture.nativeStarts)
             assertEquals(1, fixture.stops)
-            assertEquals("app_weight_goal", fixture.coordinator.state.value.trace?.endReason)
+            assertEquals("profile_weight_stop", fixture.coordinator.state.value.trace?.endReason)
             assertEquals(30f, fixture.coordinator.state.value.trace?.finalScaleWeightGrams)
         } finally {
             fixture.scope.cancel()
@@ -465,15 +465,15 @@ class ProfileExecutionCoordinatorTest {
     }
 
     @Test
-    fun `BOOKOO reported flow triggers predictive cutoff before target`() = runBlocking {
+    fun `BOOKOO reported flow allows a predictive profile weight stop`() = runBlocking {
         val fixture = Fixture()
         var weight = 0f
         val profile = BrewProfile(
             userId = 1, name = "Predictive", description = "",
             program = BrewProgram.Phases(listOf(BrewPhase("phase", control = PhaseControl.Pressure(6f), maximumDurationMillis = 5_000))),
-            finishCondition = Condition.Weight(60f),
+            finishCondition = Condition.Weight(30f),
         )
-        val cutoff = AppWeightCutoff(30f, WeightCutoffSource.Bookoo, { true }, {
+        val cutoff = ProfileWeightStop(30f, WeightStopSource.Bookoo, { true }, {
             BookooScaleReading(BookooScaleFrame(1_000, weight, 3f, 100), Clock.System.now(), "")
         })
         try {
@@ -481,7 +481,7 @@ class ProfileExecutionCoordinatorTest {
             delay(100)
             weight = 28.5f
             withTimeout(4_000) { fixture.coordinator.state.first { !it.active && !it.stopPending } }
-            assertEquals("app_weight_goal", fixture.coordinator.state.value.trace?.endReason)
+            assertEquals("profile_weight_stop", fixture.coordinator.state.value.trace?.endReason)
             assertEquals(1, fixture.stops)
         } finally {
             fixture.scope.cancel()
@@ -498,12 +498,12 @@ class ProfileExecutionCoordinatorTest {
             program = BrewProgram.Phases(
                 listOf(BrewPhase("phase", control = PhaseControl.Pressure(6f), maximumDurationMillis = 5_000)),
             ),
-            finishCondition = Condition.Volume(60f),
+            finishCondition = Condition.Weight(30f),
         )
         fixture.device.update {
             it.copy(smartScale = SmartScale("Machine scale", true), weight = 0f, telemetryTime = Clock.System.now())
         }
-        val cutoff = AppWeightCutoff(30f, WeightCutoffSource.MachineScale, { false }, { null })
+        val cutoff = ProfileWeightStop(30f, WeightStopSource.MachineScale, { false }, { null })
 
         try {
             fixture.coordinator.start(1, profile, cutoff)
@@ -537,12 +537,12 @@ class ProfileExecutionCoordinatorTest {
             program = BrewProgram.Phases(
                 listOf(BrewPhase("phase", control = PhaseControl.Pressure(6f), maximumDurationMillis = 5_000)),
             ),
-            finishCondition = Condition.Volume(60f),
+            finishCondition = Condition.Weight(30f),
         )
         fixture.device.update {
             it.copy(smartScale = SmartScale("Machine scale", true), weight = 0f, telemetryTime = Clock.System.now())
         }
-        val cutoff = AppWeightCutoff(30f, WeightCutoffSource.MachineScale, { false }, { null })
+        val cutoff = ProfileWeightStop(30f, WeightStopSource.MachineScale, { false }, { null })
 
         try {
             fixture.coordinator.start(1, profile, cutoff)
@@ -575,12 +575,12 @@ class ProfileExecutionCoordinatorTest {
             program = BrewProgram.Phases(
                 listOf(BrewPhase("phase", control = PhaseControl.Pressure(6f), maximumDurationMillis = 5_000)),
             ),
-            finishCondition = Condition.Volume(60f),
+            finishCondition = Condition.Weight(30f),
         )
         fixture.device.update {
             it.copy(smartScale = SmartScale("Machine scale", true), weight = 0f, telemetryTime = Clock.System.now())
         }
-        val cutoff = AppWeightCutoff(30f, WeightCutoffSource.MachineScale, { false }, { null })
+        val cutoff = ProfileWeightStop(30f, WeightStopSource.MachineScale, { false }, { null })
 
         try {
             val failure = runCatching { fixture.coordinator.start(1, profile, cutoff) }.exceptionOrNull()

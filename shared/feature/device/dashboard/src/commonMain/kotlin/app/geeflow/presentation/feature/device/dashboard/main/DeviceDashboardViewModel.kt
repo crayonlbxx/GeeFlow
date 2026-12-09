@@ -359,8 +359,6 @@ internal class DeviceDashboardViewModel(
     }
 
     private fun startProfile(event: BrewClicked) = launchCatching(::onError) {
-        val targetWeightGrams = event.targetWeightGrams
-        val stopAtYield = event.stopAtYield
         selectedProfileId
             ?.toLongOrNull()
             ?.let { getBrewProfileUseCase(it) }
@@ -368,32 +366,18 @@ internal class DeviceDashboardViewModel(
                 var started = false
                 try {
                     modify { copy(brewButtonState = BrewButtonState.Syncing) }
-                    val recipeWeightTarget =
-                        (profile.finishCondition as? app.geeflow.data.brew.model.Condition.Weight)?.target
-                    val cutoffWeightTarget = targetWeightGrams?.let { requestedTarget ->
-                        recipeWeightTarget?.let { recipeTarget -> earlierWeightTarget(recipeTarget, requestedTarget) }
-                            ?: requestedTarget
-                    }
-                    val machineScaleAvailable = viewState.value.device.smartScaleConnected
-                    val shotProfile = when {
-                        recipeWeightTarget != null && cutoffWeightTarget != null && stopAtYield ->
-                            profile.copy(finishCondition = app.geeflow.data.brew.model.Condition.Weight(cutoffWeightTarget))
-                        recipeWeightTarget != null && !machineScaleAvailable && !stopAtYield ->
-                            profile.copy(finishCondition = null)
-                        else -> profile
-                    }
-                    pendingAppProfile = shotProfile
+                    pendingAppProfile = profile
                     pendingShotRecipe = listOf(event.recipeDoseGrams, event.recipeRatio, event.recipeTargetGrams)
                         .takeIf { values -> values.all { it != null && it.isFinite() && it > 0f } }
                         ?.let { PendingShotRecipe(it[0]!!, it[1]!!, it[2]!!, Clock.System.now()) }
                     val weightStopUnavailable = startProfileBrewing(
                         args.deviceId,
-                        shotProfile,
-                        stopAtWeightGrams = cutoffWeightTarget.takeIf { stopAtYield },
+                        profile,
+                        event.recipeTargetGrams,
                     )
                     started = true
                     if (weightStopUnavailable) {
-                        emitEvent(DeviceDashboardViewModelEvent.ShowSnackbar("Scale not ready: this brew will not stop at the selected weight."))
+                        emitEvent(DeviceDashboardViewModelEvent.ShowSnackbar("Scale not ready: this profile's weight stop is unavailable; it will use its programmed fallback."))
                     }
                 } finally {
                     if (!started) {

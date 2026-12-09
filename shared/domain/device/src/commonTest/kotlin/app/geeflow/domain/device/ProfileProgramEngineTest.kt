@@ -179,7 +179,7 @@ class ProfileProgramEngineTest {
 
     @Test fun globalGoalStopsBeforePhaseTimeout() {
         val engine = ProfileProgramEngine(profile(first).copy(finishCondition = Condition.Weight(35f)))
-        assertEquals("global_goal", engine.tick(0, telemetry(weight = 35f)).finish)
+        assertEquals("profile_finish", engine.tick(0, telemetry(weight = 35f)).finish)
     }
 
     @Test fun longRecordingKeepsTimingThenHoldsFinalTargetUntilGoalOrTimeout() {

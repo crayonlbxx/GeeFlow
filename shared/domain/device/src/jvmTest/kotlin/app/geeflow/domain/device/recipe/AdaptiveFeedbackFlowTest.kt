@@ -80,7 +80,7 @@ class AdaptiveFeedbackFlowTest {
             "coarse=${coarse.learned}, just right=${middle.learned}, fine=${fine.learned}")
         assertTrue(listOf(coarse, middle, fine).all { it.usedCup && it.extracted })
         assertTrue(simulate(resistance = 1.4f, useWeight = false).let {
-            !it.usedCup && it.extracted && it.finish in setOf("global_volume", "shot_deadline")
+            !it.usedCup && it.extracted && it.finish in setOf("profile_volume_stop", "shot_deadline")
         })
     }
 
@@ -100,9 +100,9 @@ class AdaptiveFeedbackFlowTest {
     @Test fun volumeLimitCountsThisShotAndScaleYieldCanEndItEarlier() {
         val engine = engine(useWeight = false)
         assertNull(engine.tick(0, frame(0, 0f, 0f, 12f)).finish)
-        assertEquals("global_volume", engine.tick(300, frame(300, 2f, 2f, 72f)).finish)
+        assertEquals("profile_volume_stop", engine.tick(300, frame(300, 2f, 2f, 72f)).finish)
         val scaled = engine(useWeight = true)
-        assertEquals("global_weight", scaled.tick(0, frame(0, 0f, 0f, 0f, 36f)).finish)
+        assertEquals("profile_weight_stop", scaled.tick(0, frame(0, 0f, 0f, 0f, 36f)).finish)
     }
 
     @Test fun historicalTelemetryReplaysWithFinitePressureAndQualifiedCupFeedback() {

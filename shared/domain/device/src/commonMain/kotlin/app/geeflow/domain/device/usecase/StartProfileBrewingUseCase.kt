@@ -6,8 +6,8 @@ import app.geeflow.data.device.DeviceControllerProvider
 import app.geeflow.data.device.ScaleReadingSource
 import app.geeflow.data.user.UserRepository
 import app.geeflow.domain.device.ProfileExecutionCoordinator
-import app.geeflow.domain.device.AppWeightCutoff
-import app.geeflow.domain.device.WeightCutoffSource
+import app.geeflow.domain.device.ProfileWeightStop
+import app.geeflow.domain.device.WeightStopSource
 import kotlinx.coroutines.flow.first
 import kotlin.time.Clock
 import org.koin.core.annotation.Factory
@@ -22,12 +22,10 @@ class StartProfileBrewingUseCase(
     suspend operator fun invoke(
         deviceId: Long,
         profile: BrewProfile,
-        stopAtWeightGrams: Float? = null,
+        dashboardTargetWeightGrams: Float? = null,
     ) = with(provider.getController(deviceId)) {
         requireReady(deviceId)
-        val target = stopAtWeightGrams?.also {
-            require(it.isFinite() && it > 0f) { "Yield target must be positive." }
-        }
+        val profileWeightTarget = (profile.finishCondition as? app.geeflow.data.brew.model.Condition.Weight)?.target
         val now = Clock.System.now()
         val machine = deviceState.value
         val machineWeight = machine.weight
@@ -45,19 +43,25 @@ class StartProfileBrewingUseCase(
             (now - reading.receivedAt).inWholeMilliseconds in 0..CUTOFF_SCALE_STALE_MILLIS &&
             kotlin.math.abs(reading.frame.weightGrams) <= START_WEIGHT_TOLERANCE_GRAMS
         val weightSourceReady = machineScaleReady || bookooScaleReady
-        val cutoff = target?.takeIf { weightSourceReady }?.let { targetGrams ->
-            val source = if (machineScaleReady) WeightCutoffSource.MachineScale else WeightCutoffSource.Bookoo
-            AppWeightCutoff(
+        val selectedWeightTarget = dashboardTargetWeightGrams
+            ?.takeIf { it.isFinite() && it > 0f }
+            ?: profileWeightTarget
+        val profileWeightStop = selectedWeightTarget?.takeIf { weightSourceReady }?.let { targetGrams ->
+            val source = if (machineScaleReady) WeightStopSource.MachineScale else WeightStopSource.Bookoo
+            ProfileWeightStop(
                 targetGrams,
                 source,
                 bookooConnected = { scale.state.value.connected },
                 bookooReading = { scale.state.value.reading },
             )
         }
-        val runtimeProfile = if (weightSourceReady) profile else profile.withoutScaleRequirements()
+        val runtimeProfile = when {
+            !weightSourceReady -> profile.withoutScaleRequirements()
+            else -> profile
+        }
         val userId = userRepository.selectedUser.first()?.id ?: error("No user selected")
-        coordinator.start(deviceId, runtimeProfile.copy(userId = userId), cutoff)
-        target != null && cutoff == null
+        coordinator.start(deviceId, runtimeProfile.copy(userId = userId), profileWeightStop)
+        profileWeightTarget != null && profileWeightStop == null
     }
 }
 

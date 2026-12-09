@@ -19,8 +19,6 @@ sealed interface DeviceDashboardEvent {
     data object FlowControlClicked : DeviceDashboardEvent
     data object StopBrewClicked : DeviceDashboardEvent
     data class BrewClicked(
-        val targetWeightGrams: Float? = null,
-        val stopAtYield: Boolean = false,
         val recipeDoseGrams: Float? = null,
         val recipeRatio: Float? = null,
         val recipeTargetGrams: Float? = null,

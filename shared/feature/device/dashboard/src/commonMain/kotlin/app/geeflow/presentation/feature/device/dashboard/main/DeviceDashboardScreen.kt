@@ -183,9 +183,12 @@ internal fun DeviceDashboardScreen(
     var demoCupScale by remember(deviceId) { mutableStateOf(true) }
     val canSimulateCupScale = viewState.device.isDemo && (selectedRecipe?.usesAdaptiveFeedback == true || selectedRecipe?.isTrackingTest == true)
     val liveWeightAvailable = when {
-        (liveActive || liveStopPending) && liveRun.scaleInput != null -> liveRun.scaleInput != LiveRecipeScaleInput.None
+        (liveActive || liveStopPending) && liveRun.scaleInput == LiveRecipeScaleInput.Demo -> true
+        (liveActive || liveStopPending) && liveRun.scaleInput == LiveRecipeScaleInput.Bookoo ->
+            scaleState.connected && scaleState.receiving
+        (liveActive || liveStopPending) && liveRun.scaleInput == LiveRecipeScaleInput.None -> false
         canSimulateCupScale -> demoCupScale
-        else -> scaleState.connected
+        else -> scaleState.connected && scaleState.receiving
     }
     val sameRecipe = selectedRecipe != null && liveRun.deviceId == deviceId && runRecipe?.id == selectedRecipe.id
     val sample = liveRun.lastSample.takeIf { sameRecipe }
@@ -286,14 +289,6 @@ internal fun DeviceDashboardScreen(
             val adaptive = recipe.usesAdaptiveFeedback
             val demo = (adaptive || recipe.isTrackingTest) && viewState.device.isDemo
             val simulateScale = demo && demoCupScale
-            val shotRecipe = recipe.copy(
-                settings = recipe.settings.copy(
-                    doseGrams = settings.doseGrams,
-                    ratio = settings.ratio,
-                    targetWeightGrams = if (adaptive) minOf(settings.targetGrams, recipe.settings.yieldGrams) else settings.targetGrams,
-                    useRatio = false,
-                ),
-            )
             coroutineScope.launch {
                 val scaleAtStart = scale.state.value
                 var scaleId = scaleAtStart.device?.id.takeIf { !demo && scaleAtStart.connected }
@@ -311,12 +306,30 @@ internal fun DeviceDashboardScreen(
                                 return@launch
                             }
                             scaleId = null
-                        } else if (!scaleConfirmation.confirm()) return@launch
+                        } else {
+                            if (!scaleConfirmation.confirm()) return@launch
+                            scaleId = null
+                        }
                     }
+                }
+                if (scaleId == null && !simulateScale && recipe.requiresScaleFeedback) {
+                    snackbarState.showSnackbar("Connect a BOOKOO scale before starting this recipe")
+                    return@launch
                 }
                 if (scaleId == null && !simulateScale && !scaleConfirmation.confirm(pumpOnly = true)) {
                     return@launch
                 }
+                val scaleWeightHasPriority = scaleId != null || simulateScale
+                val shotRecipe = recipe.copy(
+                    settings = recipe.settings.copy(
+                        doseGrams = settings.doseGrams,
+                        ratio = settings.ratio,
+                        targetWeightGrams = if (scaleWeightHasPriority) settings.targetGrams else recipe.settings.yieldGrams,
+                        useRatio = false,
+                        yieldStopEnabled = scaleWeightHasPriority || recipe.settings.yieldStopEnabled,
+                        deadlineMillis = if (scaleWeightHasPriority) 86_400_000L else recipe.settings.deadlineMillis,
+                    ),
+                )
                 liveService.startRecipe(deviceId, scaleId, shotRecipe, demoScale = simulateScale)?.let { message ->
                     liveService.requestNotificationPermission()
                     snackbarState.showSnackbar(message)

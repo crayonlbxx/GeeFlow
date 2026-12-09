@@ -513,31 +513,27 @@ private fun BrewSetupPage(
     onDemoCupScaleChange: ((Boolean) -> Unit)?,
     demoGrindControl: @Composable (Boolean) -> Unit,
 ) {
-    val nativeWeightStop = selectedProfile?.finishCondition is Condition.Weight
-    val nativeScaleReady = nativeWeightStop && state.device.smartScaleConnected
-    // The physical machine's native stop register accepts whole grams.
-    val referenceGrams = if (nativeScaleReady && !state.device.isDemo && selectedProfile?.experimental == false) {
-        settings.machineStopGrams
-    } else settings.targetGrams
-    val nativeTargetGrams = referenceGrams.takeIf { nativeScaleReady }
+    val referenceGrams = settings.targetGrams
     val visibleCharts = state.visibleCharts
     val hasWeightSource = if (liveRecipe != null) liveWeightAvailable else {
-        scaleConnected || state.device.smartScaleConnected
+        (scaleConnected && scaleReceiving) || state.device.smartScaleConnected
     }
-    val appCutoffNeeded = hasWeightSource &&
-        (settings.stopAtYield || scaleConnected || state.device.smartScaleConnected || liveRecipe != null)
-    val liveStopGrams = if (liveRecipe?.usesAdaptiveFeedback == true) {
-        minOf(settings.targetGrams, liveRecipe.settings.yieldGrams)
-    } else settings.targetGrams
-    val stopTargetGrams = when {
-        liveRecipe != null -> liveStopGrams.takeIf { hasWeightSource }
-        appCutoffNeeded -> settings.targetGrams
-        else -> nativeTargetGrams
+    val machineScaleReady = state.device.smartScaleConnected && !state.device.isDemo
+    val profileWeightTargetGrams = when {
+        hasWeightSource -> referenceGrams
+        liveRecipe != null -> null
+        else -> (selectedProfile?.finishCondition as? Condition.Weight)?.target
     }
+    // LITA's native stop register takes whole grams; round upward so it cannot end before the app target.
+    val profileStopTargetGrams = profileWeightTargetGrams?.let { target ->
+        if (machineScaleReady) kotlin.math.ceil(target).toFloat() else target
+    }
+    val nativeTargetGrams = profileStopTargetGrams.takeIf { machineScaleReady }
+    val stopTargetGrams = profileStopTargetGrams.takeIf { hasWeightSource }
     val currentWeightGrams = when {
         liveRecipe != null -> liveScaleWeightGrams
         scaleConnected -> state.brew.scaleSamples.lastOrNull { it.decoded && it.weightGrams != null }?.weightGrams
-        nativeScaleReady -> state.device.weightGrams
+        machineScaleReady -> state.device.weightGrams
         else -> null
     }
     var stopWarningShown by remember(state.brew.startedAt, liveRecipe?.id) { mutableStateOf(false) }
@@ -597,20 +593,17 @@ private fun BrewSetupPage(
                 style = MaterialTheme.typography.labelMedium,
             )
         }
-        if (nativeTargetGrams != null || liveRecipe != null && liveWeightAvailable || settings.stopAtYield) {
+        if (profileWeightTargetGrams != null) {
             Text(
-                if (appCutoffNeeded) {
-                    "Stop at ${(stopTargetGrams ?: settings.targetGrams).toOneDecimal()} g"
-                } else if (nativeScaleReady || liveRecipe != null && liveWeightAvailable) {
-                    stringResource(Res.string.dashboard_machine_weight_target, referenceGrams.toOneDecimal())
-                } else {
-                    "Reference yield ${referenceGrams.toOneDecimal()} g"
-                },
+                stringResource(
+                    Res.string.dashboard_machine_weight_target,
+                    (profileStopTargetGrams ?: profileWeightTargetGrams).toOneDecimal(),
+                ),
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
-        if (settings.stopAtYield && !hasWeightSource) {
+        if (profileWeightTargetGrams != null && !hasWeightSource) {
             Text(
                 stringResource(Res.string.dashboard_weight_stop_unavailable),
                 style = MaterialTheme.typography.labelMedium,
@@ -641,8 +634,8 @@ private fun BrewSetupPage(
             scaleWeightGrams = currentWeightGrams,
             scaleConnected = if (liveRecipe != null) liveReadoutScaleAvailable else scaleConnected,
             columns = if (expanded) 4 else 2,
-            targetWeightGrams = liveStopGrams.takeIf { liveRecipe != null && (!liveRecipe.usesAdaptiveFeedback || liveReadoutScaleAvailable) },
-            nativeTargetWeightGrams = if (appCutoffNeeded && nativeWeightStop) settings.targetGrams else nativeTargetGrams,
+            targetWeightGrams = profileWeightTargetGrams.takeIf { liveRecipe != null && (!liveRecipe.usesAdaptiveFeedback || liveReadoutScaleAvailable) },
+            nativeTargetWeightGrams = nativeTargetGrams,
             liveSample = liveSamplesLast(chart).takeIf { liveRecipe != null },
             applicationScaleOnly = liveRecipe != null,
         )
@@ -725,11 +718,6 @@ private fun BrewSetupPage(
             }
         }
     }
-    val targetWeight = when {
-        appCutoffNeeded -> stopTargetGrams
-        nativeTargetGrams != null -> referenceGrams
-        else -> null
-    }
     val footer: @Composable (Modifier) -> Unit = { footerModifier ->
         if (showFooter) {
             BrewShotSummaryFooter(
@@ -793,8 +781,6 @@ private fun BrewSetupPage(
                     viewState = state,
                     onEvent = brewControlsEvent,
                     modifier = Modifier.fillMaxWidth(),
-                    targetWeightGrams = targetWeight,
-                    stopAtYield = appCutoffNeeded,
                     onStartLiveRecipe = onStart.takeIf { liveRecipe != null },
                     onStopLiveRecipe = onStopLiveRecipe.takeIf { liveActive },
                     liveStopPending = liveStopPending,
@@ -845,8 +831,6 @@ private fun BrewSetupPage(
                     state,
                     brewControlsEvent,
                     Modifier.fillMaxWidth().height(64.dp),
-                    targetWeightGrams = targetWeight,
-                    stopAtYield = appCutoffNeeded,
                     onStartLiveRecipe = onStart.takeIf { liveRecipe != null },
                     startEnabled = blocker == null,
                 )
