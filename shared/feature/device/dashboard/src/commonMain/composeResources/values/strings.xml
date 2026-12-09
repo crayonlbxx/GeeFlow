@@ -133,11 +133,11 @@
     <string name="dashboard_ratio">Ratio</string>
     <string name="profile_editor_intended_ratio">Intended ratio (1:x)</string>
     <string name="dashboard_target_output">Target output</string>
-    <string name="dashboard_machine_weight_target">Machine stop · %1$s g</string>
+    <string name="dashboard_machine_weight_target">Profile stop · %1$s g</string>
     <string name="dashboard_scale_tared">Scale tared</string>
     <string name="dashboard_scale_zero_not_confirmed">Scale did not confirm zero; starting with configured stop criteria</string>
     <string name="dashboard_scale_tare_failed">Could not tare scale; starting with configured stop criteria</string>
-    <string name="dashboard_stopping_for_weight">Stopping for weight</string>
+    <string name="dashboard_stopping_for_weight">Approaching profile weight stop</string>
     <string name="dashboard_output_reference_only">Output is informational for this profile. Its saved stop rule stays the same.</string>
     <string name="dashboard_connect_scale">Connect scale</string>
     <string name="dashboard_connecting_scale">Connecting to scale…</string>
@@ -280,7 +280,7 @@
     <string name="dashboard_app_scale">App scale</string>
     <string name="dashboard_connect_app_scale">Connect</string>
     <string name="dashboard_disconnect_app_scale">Disconnect</string>
-    <string name="dashboard_weight_stop_unavailable">No app scale connected. The recipe will run as programmed.</string>
+    <string name="dashboard_weight_stop_unavailable">This profile’s weight stop needs a scale; its programmed fallback will run.</string>
     <string name="dashboard_scan">Scan</string>
     <string name="dashboard_decrease">Decrease %1$s</string>
     <string name="dashboard_increase">Increase %1$s</string>
@@ -349,5 +349,5 @@
     <string name="brew_history_delete_confirm">Delete this brew and its recorded data?</string>
     <string name="brew_history_cancel">Cancel</string>
     <string name="brew_history_delete_action">Delete</string>
-    <string name="dashboard_tracking_test_limits">Experimental test · 20 s program · Stops earlier at selected cup weight, 60 mL pumped, 10 bar measured, or 30 s · Pressure increases at up to 1 bar/s</string>
+    <string name="dashboard_tracking_test_limits">Experimental test · follows this profile’s timed phases · no shared yield or pumped-volume stop · profile pressure ceiling, slew, and measured-pressure stop remain active</string>
 </resources>

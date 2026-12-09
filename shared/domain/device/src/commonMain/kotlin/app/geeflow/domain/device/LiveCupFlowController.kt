@@ -25,9 +25,9 @@ data class LiveTestRecipe(val profile: BrewProfile, val targets: Map<String, Liv
         require(phases.all { it.id in targets })
         require(document != null || targets.values.all { target ->
             when (target) {
-                is LiveControlTarget.Pressure -> target.bar.isFinite() && target.bar in 0f..9f
+                is LiveControlTarget.Pressure -> target.bar.isFinite() && target.bar in 0f..12f
                 is LiveControlTarget.CupFlow -> target.gramsPerSecond.isFinite() && target.gramsPerSecond >= 0f &&
-                    target.basePressureBar.isFinite() && target.basePressureBar in 0f..9f
+                    target.basePressureBar.isFinite() && target.basePressureBar in 0f..12f
                 LiveControlTarget.Pause -> true
             }
         })
@@ -50,13 +50,19 @@ data class LiveTestRecipe(val profile: BrewProfile, val targets: Map<String, Liv
             val snapshot = LiveRecipeCompiler.compile(document).document
             val phases = snapshot.phases.map { phase -> BrewPhase(phase.id, phase.name, PhaseControl.Pressure(0f), phase.maximumDurationMillis) }
             return LiveTestRecipe(
-                BrewProfile(userId = 0, name = snapshot.name, description = "Local live recipe", finishCondition = Condition.Weight(snapshot.settings.yieldGrams), program = BrewProgram.Phases(phases)),
+                BrewProfile(
+                    userId = 0,
+                    name = snapshot.name,
+                    description = "Local live recipe",
+                    finishCondition = if (snapshot.settings.yieldStopEnabled) Condition.Weight(snapshot.settings.yieldGrams) else null,
+                    program = BrewProgram.Phases(phases),
+                ),
                 phases.associate { it.id to LiveControlTarget.Pressure(0f) }, snapshot,
             )
         }
         /** Simulation-only starting recipe. Its pressure and flow values are not physically tuned. */
         fun simulationDefaults(basePressureBar: Float = 3f): LiveTestRecipe {
-            require(basePressureBar in 0f..9f)
+            require(basePressureBar in 0f..12f)
             val phases = listOf(
                 BrewPhase("preinfusion", "Preinfusion", PhaseControl.Pressure(basePressureBar), 5_000L),
                 BrewPhase("cup-flow", "Cup flow", PhaseControl.Pressure(basePressureBar), 25_000L),
@@ -128,7 +134,7 @@ class LiveTestProgramEngine(private val recipe: LiveTestRecipe, private val sett
 
 data class LiveControlSettings(
     val basePressureBar: Float = 3f,
-    val maximumPressureBar: Float = 9f,
+    val maximumPressureBar: Float = 12f,
     val slewBarPerSecond: Float = 1f,
     val proportionalGainBarPerGramPerSecond: Float = .5f,
     val integralGainBarPerGram: Float = .1f,
@@ -276,7 +282,7 @@ fun scaleLossFallback(
     lastPressureBar: Float,
     nowMillis: Long,
     shotDeadlineMillis: Long,
-    maximumPressureBar: Float = 9f,
+    maximumPressureBar: Float = 12f,
 ): ScaleFallback = ScaleFallback(
     minOf(3f, max(0f, lastPressureBar), maximumPressureBar),
     minOf(nowMillis + 5_000L, shotDeadlineMillis),

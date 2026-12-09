@@ -37,10 +37,20 @@ private object AndroidLiveRecipes {
                 }
             },
             initialRecipe = AdaptiveFeedbackRecipe.document.takeUnless { prefs.getBoolean("adaptive_feedback_seeded", false) },
-            initialRecipes = TrackingTestRecipes.documents.takeUnless { prefs.getBoolean("tracking_tests_seeded_v1", false) }.orEmpty(),
+            initialRecipes = buildList {
+                if (!prefs.getBoolean("tracking_tests_seeded_v1", false)) addAll(TrackingTestRecipes.legacyDocuments)
+                if (!prefs.getBoolean("tracking_tests_decentebar_seeded_v1", false)) addAll(TrackingTestRecipes.decentEbarDocuments)
+            },
         ).also {
-            if (it.loadError == null && TrackingTestRecipes.documents.all { preset -> it.recipes.value.any { recipe -> recipe.id == preset.id } }) {
-                prefs.edit().putBoolean("tracking_tests_seeded_v1", true).commit()
+            if (it.loadError == null) {
+                it.recipes.value.toList().forEach { saved ->
+                    TrackingTestRecipes.migratePriorTrackingProfile(saved)?.let(it::save)
+                }
+                val ids = it.recipes.value.map { recipe -> recipe.id }.toSet()
+                val editor = prefs.edit()
+                if (TrackingTestRecipes.legacyIds.all(ids::contains)) editor.putBoolean("tracking_tests_seeded_v1", true)
+                if (TrackingTestRecipes.decentEbarIds.all(ids::contains)) editor.putBoolean("tracking_tests_decentebar_seeded_v1", true)
+                editor.commit()
             }
             store = it
         }
@@ -111,7 +121,7 @@ actual fun rememberLiveBrewServiceStarter(): LiveBrewServiceStarter {
                 if (!prefs.contains(KEY_BASE)) return@let null
                 LiveControlSettings(
                     basePressureBar = prefs.getFloat(KEY_BASE, 3f),
-                    maximumPressureBar = prefs.getFloat(KEY_CEILING, 9f),
+                    maximumPressureBar = prefs.getFloat(KEY_CEILING, 12f).let { if (it == 9f) 12f else it },
                     slewBarPerSecond = prefs.getFloat(KEY_SLEW, 1f),
                     proportionalGainBarPerGramPerSecond = prefs.getFloat(KEY_KP, .5f),
                     integralGainBarPerGram = prefs.getFloat(KEY_KI, .1f),

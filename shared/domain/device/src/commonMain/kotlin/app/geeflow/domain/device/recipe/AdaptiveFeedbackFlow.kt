@@ -9,7 +9,6 @@ object AdaptiveFeedbackRecipe {
     const val id = "adaptive-v2-app-feedback"
     const val ceilingBar = 8f
     const val freezeBar = 7.5f
-    const val stopBar = 9f
     const val volumeMl = 60f
     const val deadlineMillis = 86_400_000L
     const val commandIntervalMillis = 250L

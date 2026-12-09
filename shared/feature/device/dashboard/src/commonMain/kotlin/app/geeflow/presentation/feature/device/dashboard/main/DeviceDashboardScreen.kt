@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.geeflow.navigation.Navigator
 import app.geeflow.navigation.NavigatorEffect
+import app.geeflow.navigation.NavEvent
 import app.geeflow.navigation.destination.DeviceDashboard
 import app.geeflow.data.device.DeviceControllerProvider
 import app.geeflow.data.device.impl.controller.DemoDeviceController
@@ -53,11 +54,13 @@ import app.geeflow.domain.device.LiveTestMode
 import app.geeflow.domain.device.recipe.LiveRecipeDocument
 import app.geeflow.domain.device.recipe.LiveRecipeJson
 import app.geeflow.domain.device.recipe.LiveRecipeScaleInput
+import app.geeflow.domain.device.recipe.TrackingTestRecipes
 import app.geeflow.domain.device.recipe.usesAdaptiveFeedback
 import app.geeflow.domain.device.recipe.isTrackingTest
 import app.geeflow.domain.device.recipe.summaryExtractionPhaseId
 import app.geeflow.domain.device.recipe.requiresScaleFeedback
 import app.geeflow.presentation.feature.device.dashboard.livecontrol.rememberLiveBrewServiceStarter
+import app.geeflow.presentation.feature.device.dashboard.livecontrol.LiveBrewTestRoute
 import app.geeflow.presentation.feature.device.dashboard.main.ShotRecipeSettings
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardEvent.BrewClicked
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardEvent.ManualBrewClicked
@@ -240,8 +243,11 @@ internal fun DeviceDashboardScreen(
         },
         liveStopPending = liveStopPending,
         onStopLiveRecipe = { coroutineScope.launch { liveBrewCoordinator.stop(deviceId) } },
-            onLiveRecipeSelected = { recipe ->
-            selectedLiveRecipe = recipe
+        onLiveRecipeSelected = { recipe ->
+            if (recipe.id in TrackingTestRecipes.decentEbarIds) {
+                navigator.navigate(NavEvent.To(LiveBrewTestRoute(deviceId, recipe.id)))
+            } else {
+                selectedLiveRecipe = recipe
                 viewModel.handleEvent(
                     DeviceDashboardEvent.LiveRecipeSelected(
                         id = recipe.id,
@@ -250,7 +256,8 @@ internal fun DeviceDashboardScreen(
                         extractionPhaseId = recipe.summaryExtractionPhaseId(),
                     ),
                 )
-            coroutineScope.launch { pagerState.animateScrollToPage(1) }
+                coroutineScope.launch { pagerState.animateScrollToPage(1) }
+            }
         },
         onLiveRecipeFavoriteChanged = liveService.recipes::save,
         onScaleToggle = {

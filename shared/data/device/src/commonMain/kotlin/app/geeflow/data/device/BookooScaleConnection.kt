@@ -62,13 +62,20 @@ interface ScaleReadingSource {
     val readings: Flow<BookooScaleReading> get() = state.map { it.reading }.filterNotNull().distinctUntilChanged()
 }
 
+/** Commands used only by recipes that require BOOKOO's native timer-driven flow signal. */
+interface BookooScaleControlSource {
+    suspend fun tare()
+    suspend fun setFlowSmoothingEnabled(enabled: Boolean)
+    suspend fun startTimer()
+}
+
 /** Owns an independent direct GATT connection to a BOOKOO Mini or Ultra scale. */
 @Single(binds = [ScaleReadingSource::class])
 class BookooScaleConnection(
     private val blueFalcon: BlueFalcon,
     private val scanCoordinator: BleScanCoordinator,
     private val scope: CoroutineScope,
-) : ScaleReadingSource {
+) : ScaleReadingSource, BookooScaleControlSource {
     private val mutex = Mutex()
     private val mutableDevices = MutableStateFlow<List<BookooScaleDevice>>(emptyList())
     private val mutableState = MutableStateFlow(BookooScaleState())
@@ -320,14 +327,24 @@ class BookooScaleConnection(
     }
 
     /** Sends the BOOKOO tare command (03 0A 01 00 00 08). */
-    suspend fun tare() = mutex.withLock {
+    override suspend fun tare() = sendCommand(BookooScaleCommands.tare)
+
+    /** Enables the scale's native flow smoothing for a DecentEbar-style BOOKOO flow loop. */
+    override suspend fun setFlowSmoothingEnabled(enabled: Boolean) = sendCommand(
+        BookooScaleCommands.flowSmoothing(enabled),
+    )
+
+    /** Starts BOOKOO's scale timer, which activates its native flow-rate calculation. */
+    override suspend fun startTimer() = sendCommand(BookooScaleCommands.startTimer)
+
+    private suspend fun sendCommand(bytes: ByteArray) = mutex.withLock {
         val peripheral = connectedPeripheral ?: error("BOOKOO scale is not connected")
         val command = peripheral.characteristics.firstOrNull { it.uuid.toString().endsWith(COMMAND_UUID, true) }
             ?: error("BOOKOO command characteristic is unavailable")
         blueFalcon.writeCharacteristic(
             peripheral,
             command,
-            byteArrayOf(0x03, 0x0A, 0x01, 0x00, 0x00, 0x08),
+            bytes,
             WRITE_TYPE_NO_RESPONSE,
         )
     }
@@ -357,6 +374,17 @@ class BookooScaleConnection(
         const val CHARACTERISTIC_TIMEOUT_MILLIS = 5_000L
         const val FIRST_READING_TIMEOUT_MILLIS = 5_000L
         const val READING_STALE_MILLIS = 3_000L
+    }
+}
+
+/** BOOKOO Mini command frames, each with the documented XOR checksum. */
+internal object BookooScaleCommands {
+    val tare: ByteArray get() = byteArrayOf(0x03, 0x0A, 0x01, 0x00, 0x00, 0x08)
+    val startTimer: ByteArray get() = byteArrayOf(0x03, 0x0A, 0x04, 0x00, 0x00, 0x0D)
+    fun flowSmoothing(enabled: Boolean): ByteArray = if (enabled) {
+        byteArrayOf(0x03, 0x0A, 0x08, 0x00, 0x01, 0x00)
+    } else {
+        byteArrayOf(0x03, 0x0A, 0x08, 0x00, 0x00, 0x01)
     }
 }
 

@@ -501,7 +501,9 @@ private fun ProfilesColumn(
                         ) {
                             Text(recipe.name, style = if (phone) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium, maxLines = if (phone && !recipe.usesAdaptiveFeedback) 1 else 2, overflow = TextOverflow.Ellipsis)
                             Text(
-                                "${recipe.settings.doseGrams.toDouble().formatOneDecimal()} g / ${recipe.settings.yieldGrams.toDouble().formatOneDecimal()} g",
+                                if (recipe.settings.yieldStopEnabled) {
+                                    "${recipe.settings.doseGrams.toDouble().formatOneDecimal()} g / ${recipe.settings.yieldGrams.toDouble().formatOneDecimal()} g"
+                                } else "${recipe.settings.doseGrams.toDouble().formatOneDecimal()} g / no weight cutoff",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             val readiness = when {

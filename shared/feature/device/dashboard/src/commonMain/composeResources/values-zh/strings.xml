@@ -83,11 +83,11 @@
     <string name="dashboard_ratio">粉水比</string>
     <string name="profile_editor_intended_ratio">预期粉水比（1:x）</string>
     <string name="dashboard_target_output">目标出杯量</string>
-    <string name="dashboard_machine_weight_target">停机目标 · %1$s g</string>
+    <string name="dashboard_machine_weight_target">方案停止目标 · %1$s g</string>
     <string name="dashboard_scale_tared">咖啡茶已归零</string>
     <string name="dashboard_scale_zero_not_confirmed">咖啡秤未确认归零，将按已设置的停止条件继续</string>
     <string name="dashboard_scale_tare_failed">咖啡茶归零失败，将按已设置的停止条件继续</string>
-    <string name="dashboard_stopping_for_weight">即将达到目标出液</string>
+    <string name="dashboard_stopping_for_weight">即将达到方案的重量停止目标</string>
     <string name="dashboard_output_reference_only">出杯量仅供参考，此方案仍使用原有停机条件。</string>
     <string name="dashboard_connect_scale">连接咖啡秤</string>
     <string name="dashboard_connecting_scale">正在连接咖啡秤…</string>
@@ -281,7 +281,7 @@
     <string name="dashboard_app_scale">咖啡秤</string>
     <string name="dashboard_connect_app_scale">连接</string>
     <string name="dashboard_disconnect_app_scale">断开</string>
-    <string name="dashboard_weight_stop_unavailable">未连接咖啡秤，配方将按程序运行</string>
+    <string name="dashboard_weight_stop_unavailable">方案的重量停止条件需要咖啡秤；将按方案设定的回退程序运行</string>
     <string name="dashboard_scan">扫描</string>
     <string name="dashboard_decrease">减少%1$s</string>
     <string name="dashboard_increase">增加%1$s</string>
@@ -350,5 +350,5 @@
     <string name="brew_history_delete_confirm">删除此记录及其数据？</string>
     <string name="brew_history_cancel">取消</string>
     <string name="brew_history_delete_action">删除</string>
-    <string name="dashboard_tracking_test_limits">实验性测试 · 程序 20 秒 · 达到设定出杯量、泵水 60 mL、实测压力 10 bar 或 30 秒时提前停止 · 压力每秒最多上升 1 bar</string>
+    <string name="dashboard_tracking_test_limits">实验性测试 · 按此方案的分段时间运行 · 无共享的出杯重量或泵水量截止 · 仍采用方案内的压力上限、压力斜率和实测压力停止值</string>
 </resources>

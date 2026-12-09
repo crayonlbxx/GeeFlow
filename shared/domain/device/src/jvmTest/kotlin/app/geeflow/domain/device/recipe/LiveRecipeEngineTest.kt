@@ -92,7 +92,7 @@ class LiveRecipeEngineTest {
         assertEquals(6f, runtime.tick(50_000, measurements(50_000)).requestedTarget!!, .001f)
         val changed = recipe.copy(settings = recipe.settings.copy(targetWeightGrams = 30f))
         assertEquals(recipe.phases, changed.phases)
-        assertEquals("global_weight", engine(changed).tick(0, measurements(0, weight = 30f)).finish)
+        assertEquals("profile_weight_stop", engine(changed).tick(0, measurements(0, weight = 30f)).finish)
     }
     @Test fun genericSyntheticRecipeWorksWithAnUnrelatedNameAndPhaseOrder() {
         val synthetic = LiveRecipeDocument(id = "unseen", name = "Different cup experiment", phases = listOf(
@@ -225,7 +225,7 @@ class LiveRecipeEngineTest {
             program = BrewProgram.Phases(listOf(BrewPhase("and", control = PhaseControl.Pressure(4f), maximumDurationMillis = 10_000,
                 conditionOperator = ConditionOperator.And, exitConditions = listOf(ExitCondition(BrewMetric.PumpPressure, ThresholdComparison.Above, 8f))))))
         val document = LiveRecipeImport.fromProfile(profile, "volume-copy")
-        assertEquals("global_volume", engine(document).tick(0, measurements(0, pressure = 2f, volume = 40f)).finish)
+        assertEquals("profile_volume_stop", engine(document).tick(0, measurements(0, pressure = 2f, volume = 40f)).finish)
     }
     @Test fun existingAdaptiveProbeConvertsWithoutRecipeSpecificRuntimeLogic() {
         val source = BrewProfile(

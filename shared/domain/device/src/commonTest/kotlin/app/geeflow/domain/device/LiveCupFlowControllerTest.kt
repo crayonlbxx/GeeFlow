@@ -185,7 +185,7 @@ class LiveCupFlowControllerTest {
         val engine = LiveTestProgramEngine(recipe, LiveControlSettings())
         assertEquals(PhaseControl.Pressure(4f), engine.tick(0, telemetry(35.9f), null, 0).target)
         val finish = engine.tick(100, telemetry(36f), null, 100)
-        assertEquals("global_goal", finish.finish)
+        assertEquals("profile_finish", finish.finish)
         assertNull(finish.target)
     }
 

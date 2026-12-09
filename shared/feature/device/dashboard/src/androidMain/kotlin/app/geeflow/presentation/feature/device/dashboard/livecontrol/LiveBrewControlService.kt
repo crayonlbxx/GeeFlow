@@ -224,7 +224,7 @@ class LiveBrewControlService : Service() {
 
     private fun settingsFrom(intent: Intent) = LiveControlSettings(
         basePressureBar = intent.getFloatExtra(EXTRA_BASE_PRESSURE, 3f),
-        maximumPressureBar = intent.getFloatExtra(EXTRA_PRESSURE_CEILING, 9f),
+        maximumPressureBar = intent.getFloatExtra(EXTRA_PRESSURE_CEILING, 12f),
         slewBarPerSecond = intent.getFloatExtra(EXTRA_SLEW, 1f),
         proportionalGainBarPerGramPerSecond = intent.getFloatExtra(EXTRA_KP, .5f),
         integralGainBarPerGram = intent.getFloatExtra(EXTRA_KI, .1f),

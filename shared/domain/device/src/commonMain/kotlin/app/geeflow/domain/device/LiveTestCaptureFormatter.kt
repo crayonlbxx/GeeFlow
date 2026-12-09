@@ -1,5 +1,7 @@
 package app.geeflow.domain.device
 
+import app.geeflow.domain.device.recipe.RecipeUnit
+
 /** Stable, versioned text exports for offline timing and controller review. */
 object LiveTestCaptureFormatter {
     fun jsonl(state: LiveTestRunState): String = buildString {
@@ -20,7 +22,7 @@ object LiveTestCaptureFormatter {
     }
 
     fun csv(state: LiveTestRunState): String = buildString {
-        appendLine("elapsed_ms,machine_telemetry_at,scale_received_at,machine_sample_age_ms,scale_sample_age_ms,phase_id,pressure_bar,machine_flow_ml_per_s,weight_g,derived_cup_flow_g_per_s,reported_cup_flow_g_per_s,target_pressure_bar,requested_control_value,requested_control_unit,requested_pressure_bar,commanded_pressure_bar,constraints")
+        appendLine("elapsed_ms,machine_telemetry_at,scale_received_at,machine_sample_age_ms,scale_sample_age_ms,phase_id,pressure_bar,machine_flow_ml_per_s,pumped_volume_ml,brew_boiler_temp_c,weight_g,derived_cup_flow_g_per_s,reported_cup_flow_g_per_s,target_pressure_bar,requested_control_value,requested_control_unit,requested_pressure_bar,commanded_pressure_bar,constraints,flow_controller,controller_mode,flow_error,estimated_resistance_bar_per_flow_unit,flow_slope_per_second,controller_proposed_pressure_bar,control_flow_value,control_flow_unit,control_flow_source")
         state.samples.forEach { sample ->
             append(sample.elapsedMillis).append(',')
             append(csvValue(sample.machineTelemetryAt?.toString())).append(',')
@@ -30,6 +32,8 @@ object LiveTestCaptureFormatter {
             append(csvValue(sample.phaseId))
             append(',').append(sample.pressureBar?.toString().orEmpty())
             append(',').append(sample.machineFlowMlPerSecond?.toString().orEmpty())
+            append(',').append(sample.pumpedVolumeMl?.toString().orEmpty())
+            append(',').append(sample.brewBoilerTempC?.toString().orEmpty())
             append(',').append(sample.weightGrams?.toString().orEmpty())
             append(',').append(sample.derivedCupFlowGramsPerSecond?.toString().orEmpty())
             append(',').append(sample.reportedCupFlowGramsPerSecond?.toString().orEmpty())
@@ -39,6 +43,15 @@ object LiveTestCaptureFormatter {
             append(',').append(sample.requestedPressureBar?.toString().orEmpty())
             append(',').append(sample.commandedPressureBar?.toString().orEmpty())
             append(',').append(csvValue(sample.constraints))
+            append(',').append(csvValue(sample.controllerDiagnostics["algorithm"]))
+            append(',').append(csvValue(sample.controllerDiagnostics["mode"]))
+            append(',').append(sample.controllerDiagnostics["flow_error"].orEmpty())
+            append(',').append(sample.controllerDiagnostics["estimated_resistance_bar_per_flow_unit"].orEmpty())
+            append(',').append(sample.controllerDiagnostics["flow_slope_per_second"].orEmpty())
+            append(',').append(sample.controllerDiagnostics["proposed_pressure_bar"].orEmpty())
+            append(',').append(sample.controlFlowValue?.toString().orEmpty())
+            append(',').append(csvValue(sample.controlFlowUnit))
+            append(',').append(csvValue(sample.controlFlowSource))
             appendLine()
         }
     }
@@ -69,6 +82,35 @@ object LiveTestCaptureFormatter {
             }
             appendLine("Full local recipe snapshot included: ${state.recipeSnapshot != null}")
             appendLine("Captured samples: ${state.samples.size}")
+            state.captureEvents.firstOrNull { it.type == "configuration" }?.let { configuration ->
+                appendLine("Flow-control algorithm: ${configuration.fields["flow_control_algorithm"]
+                    ?: configuration.fields["machine_flow_controller"] ?: "not recorded"}")
+                configuration.fields["controller_feedback_source"]?.takeIf(String::isNotEmpty)?.let {
+                    appendLine("Controller feedback source: $it")
+                }
+                configuration.fields["controller_update_interval_ms"]?.takeIf(String::isNotEmpty)?.let {
+                    appendLine("Controller update interval: $it ms")
+                }
+                configuration.fields["yield_stop_enabled"]?.let {
+                    appendLine("Profile yield stop: ${if (it == "true") "enabled" else "disabled"}")
+                }
+                configuration.fields["profile_volume_stop_ml"]?.let {
+                    appendLine("Profile pumped-volume stop: ${it.ifEmpty { "none" }}${if (it.isNotEmpty()) " mL" else ""}")
+                }
+                configuration.fields["profile_measured_pressure_stop_bar"]?.let {
+                    appendLine("Profile measured-pressure stop: ${it.ifEmpty { "none" }}${if (it.isNotEmpty()) " bar" else ""}")
+                }
+                configuration.fields["test_run_notes"]?.takeIf(String::isNotEmpty)?.let {
+                    appendLine("Shot and setup notes: $it")
+                }
+                configuration.fields.filterKeys {
+                    it.startsWith("incremental_") || it.startsWith("resistance_") ||
+                        it.startsWith("stable_flow_") || it.startsWith("trim_gain_") ||
+                        it.startsWith("prediction_") || it.startsWith("overspeed_") ||
+                        it.startsWith("recovery_") || it.startsWith("normal_pressure_") ||
+                        it.startsWith("max_pressure_rise_")
+                }.forEach { (key, value) -> appendLine("$key: $value") }
+            }
             if (state.mode == LiveTestMode.CommandEncodingProbe) {
                 appendLine("Probe path: ${modeProbeConfig?.fields?.get("test_path") ?: "legacy encoding matrix"}")
                 appendLine("Target writes requested/completed: ${probeTargets.size}/${completedProbeTargets.size}")
@@ -100,12 +142,168 @@ object LiveTestCaptureFormatter {
             appendLine("Command attempts: ${commands.size}")
             appendLine("Acknowledged commands: ${acknowledgements.size}")
             appendLine("Maximum command acknowledgement latency: ${acknowledgements.maxOrNull()?.let { "$it ms" } ?: "not measured"}")
+            appendLine("Scale packets captured: ${state.captureEvents.count { it.type == "scale_packet" }}")
+            if (state.captureEvents.any { it.type.startsWith("bookoo_") }) {
+                appendLine("BOOKOO smoothing setup commands: ${state.captureEvents.count { it.type == "bookoo_flow_smoothing_command" }}")
+                appendLine("BOOKOO tare commands: ${state.captureEvents.count { it.type == "bookoo_tare_command" }}")
+                appendLine("BOOKOO timer start commands: ${state.captureEvents.count { it.type == "bookoo_timer_start_command" }}")
+                appendLine("Native-flow readiness confirmations: ${state.captureEvents.count { it.type == "bookoo_native_flow_ready" }}")
+                appendLine("BOOKOO smoothing restore result: ${state.captureEvents.lastOrNull { it.type.startsWith("bookoo_flow_smoothing_restore") }?.type ?: "not needed"}")
+            }
+            appendLine("Machine diagnostic frames captured: ${state.captureEvents.count { it.type.startsWith("machine_frame_") }}")
+            appendLine("Maximum machine sample age: ${state.samples.mapNotNull { it.machineSampleAgeMillis }.maxOrNull()?.let { "$it ms" } ?: "unavailable"}")
+            appendLine("Maximum scale sample age: ${state.samples.mapNotNull { it.scaleSampleAgeMillis }.maxOrNull()?.let { "$it ms" } ?: "unavailable"}")
             appendLine("Fallback status: ${state.fallbackStatus ?: "none"}")
             appendLine("Commands after run end: $postStopCommands")
+            state.captureEvents.lastOrNull { it.type == "run_ended" }?.fields?.get("reason")?.let {
+                appendLine("Stop reason: $it")
+            }
+            appendMachineFlowEvaluation(state.samples, state.captureEvents)
+            appendControllerFlowEvaluation(state.samples, state.captureEvents)
+            appendLine("LITA machine flow is inlet telemetry. The controller input is recorded separately as control_flow_value with its unit and source.")
             appendLine("Hydraulic response validated: no, requires an attended physical capture")
             appendLine("Controller settings are marked unvalidated for physical control.")
         }
     }
+
+    private fun StringBuilder.appendMachineFlowEvaluation(
+        samples: List<LiveTestSample>,
+        captureEvents: List<LiveTestCaptureEvent>,
+    ) {
+        val targetSamples = samples.filter {
+            it.requestedControlUnit == RecipeUnit.MillilitresPerSecond.name &&
+                it.requestedControlValue != null && it.machineFlowMlPerSecond != null
+        }
+        if (targetSamples.isEmpty()) return
+        appendLine("Machine-flow tracking by phase:")
+        targetSamples.groupBy { it.phaseId ?: "unknown" }.forEach { (phaseId, phaseSamples) ->
+            val errors = phaseSamples.mapNotNull { sample ->
+                val target = sample.requestedControlValue ?: return@mapNotNull null
+                val flow = sample.machineFlowMlPerSecond ?: return@mapNotNull null
+                target - flow
+            }
+            if (errors.isEmpty()) return@forEach
+            val mae = errors.map { kotlin.math.abs(it) }.average()
+            val rmse = kotlin.math.sqrt(errors.map { it.toDouble() * it }.average())
+            val target = phaseSamples.mapNotNull { it.requestedControlValue }.average()
+            val overshoot = phaseSamples.maxOfOrNull { sample ->
+                ((sample.machineFlowMlPerSecond ?: 0f) - (sample.requestedControlValue ?: 0f)).coerceAtLeast(0f)
+            } ?: 0f
+            val firstInBand = phaseSamples.firstOrNull { sample ->
+                val flow = sample.machineFlowMlPerSecond ?: return@firstOrNull false
+                val requested = sample.requestedControlValue ?: return@firstOrNull false
+                kotlin.math.abs(requested - flow) <= 0.2f
+            }?.elapsedMillis
+            val phaseStart = captureEvents.firstOrNull {
+                it.type == "phase_entered" && it.fields["phase_id"] == phaseId
+            }?.elapsedMillis ?: 0L
+            val firstInBandAfterStart = firstInBand?.minus(phaseStart)?.coerceAtLeast(0L)
+            val pressures = phaseSamples.mapNotNull { it.commandedPressureBar ?: it.targetPressureBar }
+            val reversals = pressureReversalCount(pressures)
+            val volumeDifferences = volumeFlowDifferences(phaseSamples)
+            val volumeMae = volumeDifferences.takeIf { it.isNotEmpty() }?.map { it.toDouble() }?.average()
+            val measuredPressures = phaseSamples.mapNotNull { it.pressureBar }
+            val volumes = phaseSamples.mapNotNull { it.pumpedVolumeMl }
+            val derivedCupFlow = phaseSamples.mapNotNull { it.derivedCupFlowGramsPerSecond }.takeIf { it.isNotEmpty() }?.average()
+            val reportedCupFlow = phaseSamples.mapNotNull { it.reportedCupFlowGramsPerSecond }.takeIf { it.isNotEmpty() }?.average()
+            appendLine(
+                "  $phaseId: target=${format(target)} mL/s, n=${errors.size}, flow MAE=${format(mae)} mL/s, " +
+                    "RMSE=${format(rmse)} mL/s, peak overshoot=${format(overshoot.toDouble())} mL/s, " +
+                    "first within ±0.2=${firstInBandAfterStart?.let { "$it ms after phase start" } ?: "not reached"}, " +
+                    "pressure reversals=$reversals, pressure=${measuredPressures.minOrNull()?.let(::formatFloat) ?: "unavailable"}..${measuredPressures.maxOrNull()?.let(::formatFloat) ?: "unavailable"} bar, " +
+                    "pumped volume Δ=${if (volumes.size > 1) formatFloat(volumes.last() - volumes.first()) else "unavailable"} mL, " +
+                    "reported-vs-volume flow MAE=${volumeMae?.let(::format) ?: "unavailable"} mL/s, " +
+                    "BOOKOO derived/reported mean=${derivedCupFlow?.let(::format) ?: "unavailable"}/${reportedCupFlow?.let(::format) ?: "unavailable"} g/s",
+            )
+        }
+    }
+
+    private fun StringBuilder.appendControllerFlowEvaluation(
+        samples: List<LiveTestSample>,
+        captureEvents: List<LiveTestCaptureEvent>,
+    ) {
+        val targetSamples = samples.filter {
+            it.requestedControlValue != null && it.controlFlowValue != null &&
+                it.controlFlowUnit == it.requestedControlUnit
+        }
+        if (targetSamples.isEmpty()) return
+        appendLine("Controller-flow tracking by phase:")
+        targetSamples.groupBy { it.phaseId ?: "unknown" }.forEach { (phaseId, phaseSamples) ->
+            val errors = phaseSamples.mapNotNull { sample ->
+                val target = sample.requestedControlValue ?: return@mapNotNull null
+                val flow = sample.controlFlowValue ?: return@mapNotNull null
+                target - flow
+            }
+            if (errors.isEmpty()) return@forEach
+            val mae = errors.map { kotlin.math.abs(it) }.average()
+            val rmse = kotlin.math.sqrt(errors.map { it.toDouble() * it }.average())
+            val target = phaseSamples.mapNotNull { it.requestedControlValue }.average()
+            val overshoot = phaseSamples.maxOfOrNull { sample ->
+                ((sample.controlFlowValue ?: 0f) - (sample.requestedControlValue ?: 0f)).coerceAtLeast(0f)
+            } ?: 0f
+            val firstInBand = phaseSamples.firstOrNull { sample ->
+                val flow = sample.controlFlowValue ?: return@firstOrNull false
+                val requested = sample.requestedControlValue ?: return@firstOrNull false
+                kotlin.math.abs(requested - flow) <= 0.2f
+            }?.elapsedMillis
+            val phaseStart = captureEvents.firstOrNull {
+                it.type == "phase_entered" && it.fields["phase_id"] == phaseId
+            }?.elapsedMillis ?: 0L
+            val unit = when (phaseSamples.firstOrNull()?.controlFlowUnit) {
+                RecipeUnit.GramsPerSecond.name -> "g/s"
+                RecipeUnit.MillilitresPerSecond.name -> "mL/s"
+                else -> phaseSamples.firstOrNull()?.controlFlowUnit ?: "flow units/s"
+            }
+            val source = phaseSamples.mapNotNull { it.controlFlowSource }.distinct().joinToString("/").ifEmpty { "unknown" }
+            val firstInBandAfterStart = firstInBand?.minus(phaseStart)?.coerceAtLeast(0L)
+            appendLine(
+                "  $phaseId: target=${format(target)} $unit, source=$source, n=${errors.size}, " +
+                    "flow MAE=${format(mae)} $unit, RMSE=${format(rmse)} $unit, " +
+                    "peak overshoot=${format(overshoot.toDouble())} $unit, " +
+                    "first within ±0.2=${firstInBandAfterStart?.let { "$it ms after phase start" } ?: "not reached"}",
+            )
+        }
+    }
+
+    private fun pressureReversalCount(pressures: List<Float>): Int {
+        var previousDirection = 0
+        var reversals = 0
+        pressures.zipWithNext().forEach { (before, after) ->
+            val direction = when {
+                after > before -> 1
+                after < before -> -1
+                else -> 0
+            }
+            if (direction != 0 && previousDirection != 0 && direction != previousDirection) reversals++
+            if (direction != 0) previousDirection = direction
+        }
+        return reversals
+    }
+
+    private fun volumeFlowDifferences(samples: List<LiveTestSample>): List<Float> {
+        val ordered = samples.sortedBy { it.elapsedMillis }
+        val differences = mutableListOf<Float>()
+        var baseIndex = 0
+        ordered.forEachIndexed { index, current ->
+            while (baseIndex + 1 < index && current.elapsedMillis - ordered[baseIndex + 1].elapsedMillis >= 800L) {
+                baseIndex++
+            }
+            if (baseIndex >= index) return@forEachIndexed
+            val base = ordered[baseIndex]
+            val elapsed = current.elapsedMillis - base.elapsedMillis
+            val startVolume = base.pumpedVolumeMl ?: return@forEachIndexed
+            val endVolume = current.pumpedVolumeMl ?: return@forEachIndexed
+            val reported = current.machineFlowMlPerSecond ?: return@forEachIndexed
+            if (elapsed !in 800L..1_250L || endVolume < startVolume) return@forEachIndexed
+            val volumeRate = (endVolume - startVolume) * 1_000f / elapsed.toFloat()
+            differences += kotlin.math.abs(reported - volumeRate)
+        }
+        return differences
+    }
+
+    private fun format(value: Double): String = (kotlin.math.round(value * 1_000.0) / 1_000.0).toString()
+
+    private fun formatFloat(value: Float): String = format(value.toDouble())
 
     private fun String.jsonString(): String = buildString {
         append('"')

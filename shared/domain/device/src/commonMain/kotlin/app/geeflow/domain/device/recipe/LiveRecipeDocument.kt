@@ -17,6 +17,12 @@ import kotlinx.serialization.json.Json
 @Serializable enum class RecipeControl(val unit: RecipeUnit) {
     Pressure(RecipeUnit.Bar), MachineFlow(RecipeUnit.MillilitresPerSecond), CupFlow(RecipeUnit.GramsPerSecond), FeedbackFlow(RecipeUnit.MillilitresPerSecond), Pause(RecipeUnit.Bar),
 }
+@Serializable enum class MachineFlowController {
+    GeeFlowPi,
+    DecentEbarIncrementalP,
+    DecentEbarResistanceFeedForward,
+}
+@Serializable enum class CupFlowFeedbackSource { DerivedFromWeight, BookooReported }
 @Serializable enum class RecipeValueSource { Fixed, CurrentMeasurement, PreviousTarget, Capture }
 @Serializable data class RecipeValue(
     val source: RecipeValueSource = RecipeValueSource.Fixed,
@@ -58,13 +64,15 @@ import kotlinx.serialization.json.Json
     val ratio: Float = 2f,
     val useRatio: Boolean = false,
     val deadlineMillis: Long = 86_400_000,
-    val pressureCeilingBar: Float = 9f,
+    val pressureCeilingBar: Float = 12f,
     val pressureSlewBarPerSecond: Float = 1f,
     val basePressureBar: Float = 3f,
     val commandIntervalMillis: Long = 100,
     val machineFlowGains: FlowControllerGains = FlowControllerGains(),
     val cupFlowGains: FlowControllerGains = FlowControllerGains(),
     val maximumVolumeMl: Float? = null,
+    val yieldStopEnabled: Boolean = true,
+    val measuredPressureStopBar: Float? = null,
 ) {
     val yieldGrams: Float get() = if (useRatio) doseGrams * ratio else targetWeightGrams
 }
@@ -80,6 +88,9 @@ import kotlinx.serialization.json.Json
     val unsupportedFeatures: List<String> = emptyList(),
     val mappingsAccepted: Boolean = false,
     val favorite: Boolean = false,
+    val machineFlowController: MachineFlowController = MachineFlowController.GeeFlowPi,
+    val cupFlowFeedbackSource: CupFlowFeedbackSource = CupFlowFeedbackSource.DerivedFromWeight,
+    val testRunNotes: String? = null,
 )
 
 /** The probe starts extraction after the soak; the later extraction phase holds its result. */
@@ -101,6 +112,15 @@ val LiveRecipeDocument.requiresScaleFeedback: Boolean
                 }
         }
     }
+
+/** Selects the configured cup-flow signal without converting or smoothing the native reading. */
+fun LiveRecipeDocument.cupFlowFeedbackValue(
+    bookooReportedGramsPerSecond: Float?,
+    derivedFromWeightGramsPerSecond: Float?,
+): Float? = when (cupFlowFeedbackSource) {
+    CupFlowFeedbackSource.BookooReported -> bookooReportedGramsPerSecond
+    CupFlowFeedbackSource.DerivedFromWeight -> derivedFromWeightGramsPerSecond
+}
 
 fun LiveRecipeDocument.withoutScaleExits(): LiveRecipeDocument = copy(
     phases = phases.map { phase ->
@@ -130,9 +150,15 @@ object LiveRecipeCompiler {
         check(document.version == 1, "Unsupported live recipe version ${document.version}")
         check(document.id.isNotBlank() && document.name.isNotBlank(), "Recipe ID and name are required")
         check(document.phases.isNotEmpty(), "Recipe needs a phase")
+        check(document.cupFlowFeedbackSource != CupFlowFeedbackSource.BookooReported ||
+            document.phases.any { it.control == RecipeControl.CupFlow },
+            "BOOKOO-reported cup flow requires a cup-flow controlled phase")
         check(document.phases.map { it.id }.distinct().size == document.phases.size, "Phase IDs must be unique")
         check(settings.yieldGrams.isFinite() && settings.yieldGrams > 0, "Positive finite yield is required")
-        settings.maximumVolumeMl?.let { check(it.isFinite() && it > 0, "Global volume limit must be positive and finite") }
+        settings.maximumVolumeMl?.let { check(it.isFinite() && it > 0, "Profile volume stop must be positive and finite") }
+        settings.measuredPressureStopBar?.let {
+            check(it.isFinite() && it > 0 && it <= 12f, "Measured-pressure stop must be above zero and no more than 12 bar")
+        }
         check(settings.doseGrams.isFinite() && settings.doseGrams > 0 && settings.ratio.isFinite() && settings.ratio > 0, "Dose and ratio must be positive")
         check(settings.deadlineMillis in 1..86_400_000, "Deadline must be between 1 ms and 24 hours")
         check(settings.temperatureC == null || settings.temperatureC in 60..100, "Temperature must be 60–100°C")
@@ -165,7 +191,7 @@ object LiveRecipeCompiler {
             check(pressure != null && settings.pressureCeilingBar <= pressure.maximum, "Machine cannot provide the configured pump pressure range")
             check(settings.commandIntervalMillis >= capabilities.minimumWriteIntervalMillis, "Machine requires a slower command interval")
             check(document.mappings.isEmpty() || document.mappingsAccepted, "Review and accept source mappings before live execution")
-            val required = (if (document.usesAdaptiveFeedback || document.isTrackingTest) listOf(RecipeMetric.Pressure) else emptyList()) + (if (settings.maximumVolumeMl != null) listOf(RecipeMetric.Volume) else emptyList()) + document.phases.flatMap { phase -> phase.exits.map { it.metric } + phase.captures.map { it.metric } +
+            val required = (if (document.usesAdaptiveFeedback || document.isTrackingTest || settings.measuredPressureStopBar != null) listOf(RecipeMetric.Pressure) else emptyList()) + (if (settings.maximumVolumeMl != null) listOf(RecipeMetric.Volume) else emptyList()) + document.phases.flatMap { phase -> phase.exits.map { it.metric } + phase.captures.map { it.metric } +
                 listOfNotNull(phase.target.metric, phase.rampStart.metric) +
                 (if (phase.control in setOf(RecipeControl.MachineFlow, RecipeControl.FeedbackFlow) || phase.machineFlowLimitMlPerSecond != null || phase.flowProbe != null) listOf(RecipeMetric.MachineFlow) else emptyList()) }
             required.distinct().forEach { metric ->
