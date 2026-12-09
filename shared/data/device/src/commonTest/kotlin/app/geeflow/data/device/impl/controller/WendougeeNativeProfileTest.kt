@@ -125,6 +125,25 @@ class WendougeeNativeProfileTest {
     }
 
     @Test
+    fun `app extraction marker is retained in profile but omitted from machine writes`() {
+        val original = phaseProfile(listOf(ProfileStep.Pressure(5, 6f), ProfileStep.Pressure(10, 9f)))
+        val phases = original.program as BrewProgram.Phases
+        val marked = original.copy(program = phases.copy(phases = phases.phases.mapIndexed { index, phase ->
+            phase.copy(startsExtraction = index == 1)
+        }))
+
+        assertTrue((marked.program as BrewProgram.Phases).phases[1].startsExtraction)
+        assertTrue(TimedPumpProfileSupport.assessNative(marked).isEmpty())
+        for (format in WendougeeProfileFormat.entries) {
+            val machineCompiler = WendougeeProfileCompiler(format)
+            for (binding in listOf(false, true)) {
+                assertEquals(machineCompiler.buildProfileWrites(original, binding), machineCompiler.buildProfileWrites(marked, binding))
+            }
+        }
+        assertTrue((marked.program as BrewProgram.Phases).phases[1].startsExtraction)
+    }
+
+    @Test
     fun `when packed stage format is selected then recordings retain both legacy bank layouts`() {
         val profile = recordingProfile()
         val packed = WendougeeProfileCompiler(WendougeeProfileFormat.Packed)

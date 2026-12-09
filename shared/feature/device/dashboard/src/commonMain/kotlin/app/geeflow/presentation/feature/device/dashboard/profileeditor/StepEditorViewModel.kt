@@ -92,6 +92,7 @@ internal class StepEditorViewModel(
     private fun updateDraft(event: StepEditorEvent) = modify {
         when (event) {
             is TypeChanged -> if (controlSupported(event.type)) copy(type = event.type) else this
+            is StepEditorEvent.ExtractionMarkerChanged -> copy(startsExtraction = event.value)
             is NameChanged -> copy(name = event.value.trim(), renaming = false)
             is TargetChanged -> {
                 if (type == StepType.Flow) copy(flow = event.value) else copy(pressure = event.value)

@@ -187,7 +187,8 @@ class ProfileExecutionCoordinator(
             if (state.value.stopPending) return true
             job
         }
-        running?.cancelAndJoin()
+        running?.cancel(CancellationException("user_stop"))
+        running?.join()
         return true
     }
 
@@ -298,7 +299,11 @@ class ProfileExecutionCoordinator(
                 reason = initial.finish ?: controlLoop(controller, requireNotNull(session), profile, clock, engine, target, sent, weightCutoff)
             }
         } catch (error: CancellationException) {
-            reason = error.message ?: "user_stop"
+            reason = when (error.message) {
+                "user_stop" -> "user_stop"
+                "App moved to background" -> "app_backgrounded"
+                else -> "cancelled"
+            }
         } catch (error: Exception) {
             reason = error.message ?: "control_failure"
         } finally {
@@ -362,7 +367,7 @@ class ProfileExecutionCoordinator(
                 mutableState.update { current ->
                     current.copy(trace = current.trace?.copy(finalScaleWeightGrams = cutoffReading.first))
                 }
-                if (cutoffReading.first >= cutoff.targetGrams) return "app_weight_goal"
+                if (weightGoalReached(cutoff, cutoffReading.first)) return "app_weight_goal"
             }
             if (device.brewStatus == DeviceState.BrewStatus.Idle) {
                 val machineFinishReached = !profile.weightFinishHandledByBookoo(cutoff) &&
@@ -456,7 +461,7 @@ class ProfileExecutionCoordinator(
                     ),
                 )
             }
-            if (weightCutoff != null && cutoffReading != null && cutoffReading.first >= weightCutoff.targetGrams) {
+            if (weightCutoff != null && cutoffReading != null && weightGoalReached(weightCutoff, cutoffReading.first)) {
                 return "app_weight_goal"
             }
             output.finish?.let { return it }
@@ -570,6 +575,14 @@ class ProfileExecutionCoordinator(
                 },
             )
         }
+    }
+
+    private fun weightGoalReached(cutoff: AppWeightCutoff, weight: Float): Boolean {
+        val reading = if (cutoff.source == WeightCutoffSource.Bookoo && cutoff.bookooConnected()) cutoff.bookooReading() else null
+        val fresh = reading != null && (Clock.System.now() - reading.receivedAt).inWholeMilliseconds in 0..CUTOFF_SCALE_STALE_MILLIS
+        val flow = if (fresh) reading?.frame?.reportedFlowGramsPerSecond else null
+        val allowance = flow?.takeIf { it.isFinite() && it > 0f }?.let { (it * 0.5f).coerceAtMost(2f) } ?: 0f
+        return weight >= cutoff.targetGrams || weight + allowance >= cutoff.targetGrams
     }
 
     private fun currentWeight(

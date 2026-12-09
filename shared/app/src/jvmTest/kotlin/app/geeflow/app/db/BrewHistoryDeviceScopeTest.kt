@@ -96,6 +96,9 @@ class BrewHistoryDeviceScopeTest {
             assertEquals(2f, saved.recipeRatio)
             assertEquals(36f, saved.recipeTargetGrams)
             assertEquals(12_000L, saved.extractionStartMillis)
+            history.saveShotMetadata(BrewShotMetadata(deviceId = 11, startedAt = start,
+                endedAt = saved.endedAt, finalWeightGrams = 0f, updatedAtEpochMillis = 55_000))
+            assertEquals(9.4f, history.getBrewsForDevice(7, 11, "", 20, 0).single().finalWeightGrams)
             history.updateShotGrindSetting(11, start, "5.7", 60_000)
             history.saveShotMetadata(BrewShotMetadata(deviceId = 11, startedAt = start,
                 doseGrams = 18f, grindSetting = "stale", updatedAtEpochMillis = 60_001))

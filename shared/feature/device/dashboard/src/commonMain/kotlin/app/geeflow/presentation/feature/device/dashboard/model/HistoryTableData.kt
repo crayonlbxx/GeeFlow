@@ -11,8 +11,8 @@ internal data class HistoryTableRow(
     val weightGrams: Float?,
     val volumeMl: Float?,
     val temperatureC: Float?,
-    val flowMlPerSecond: Float?,
-    val pressureBar: Float?,
+    val flowSequence: String?,
+    val pressureSequence: String?,
 )
 
 internal data class HistoryTableData(
@@ -95,6 +95,7 @@ internal fun historyTableData(
         return null
     }
 
+    val taggedExtractionIndex = phases.indexOfFirst { it.startsExtraction }.takeIf { it >= 0 }
     val namedExtractionIndex = phases.indices.firstOrNull { index ->
         phaseWasEntered(index) && isExtractionPhase(phases[index].name)
     }
@@ -106,6 +107,8 @@ internal fun historyTableData(
         ?: orderedTransitions.firstOrNull()?.elapsedMillis?.toDouble()
 
     val splitMillis = when {
+        taggedExtractionIndex != null && !phaseWasEntered(taggedExtractionIndex) -> durationMillis
+        taggedExtractionIndex != null -> phaseStart(taggedExtractionIndex) ?: durationMillis
         namedExtractionIndex != null && namedExtractionIndex == 0 -> 0.0
         namedExtractionIndex != null -> phaseStart(namedExtractionIndex)
             ?: pressureCrossing(0.0, phaseEnd(namedExtractionIndex) ?: durationMillis)
@@ -158,8 +161,8 @@ internal fun historyTableData(
             weightGrams = delta(weightAt(start), weightAt(end)),
             volumeMl = delta(volumeAt(start), volumeAt(end)),
             temperatureC = lastWithTemperature?.temperatureC,
-            flowMlPerSecond = last?.volumePerSecond?.takeIf { hasFlow },
-            pressureBar = last?.pressure?.takeIf { hasPressure },
+            flowSequence = stagePoints.map { it.second.volumePerSecond }.sequence().takeIf { hasFlow },
+            pressureSequence = stagePoints.map { it.second.pressure }.sequence().takeIf { hasPressure },
         )
     }
 
@@ -171,8 +174,8 @@ internal fun historyTableData(
             ?: last?.weight?.takeIf { hasWeight },
         volumeMl = last?.volume?.takeIf { hasVolume },
         temperatureC = points.lastOrNull { it.second.temperatureC != null }?.second?.temperatureC,
-        flowMlPerSecond = last?.volumePerSecond?.takeIf { hasFlow },
-        pressureBar = last?.pressure?.takeIf { hasPressure },
+        flowSequence = points.map { it.second.volumePerSecond }.sequence().takeIf { hasFlow },
+        pressureSequence = points.map { it.second.pressure }.sequence().takeIf { hasPressure },
     )
 
     return HistoryTableData(
@@ -183,3 +186,10 @@ internal fun historyTableData(
 }
 
 private const val ExtractionPressureSplitBar = 6f
+
+private fun List<Float>.sequence(): String? {
+    val values = filter { it.isFinite() }
+    if (values.isEmpty()) return null
+    fun format(value: Float) = (kotlin.math.round(value * 10f) / 10f).toString()
+    return "${format(values.first())}→${format(values.max())}→${format(values.last())}"
+}

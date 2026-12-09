@@ -230,6 +230,7 @@ internal class ProfileEditorViewModel(
                     exitConditions = phase.exitConditions,
                     conditionOperator = phase.conditionOperator,
                     adaptiveFlowProbe = phase.adaptiveFlowProbe,
+                    startsExtraction = phase.startsExtraction,
                 )
             }
         }

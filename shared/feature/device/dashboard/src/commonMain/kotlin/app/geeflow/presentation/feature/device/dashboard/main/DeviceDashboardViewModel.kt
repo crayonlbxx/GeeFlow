@@ -626,6 +626,14 @@ internal class DeviceDashboardViewModel(
         val sample = packet.toBrewScaleSample(startedAt, previousScaleSample, smoothedFlow)
         if (sample.decoded) previousScaleSample = sample
         val sampleWeight = sample.weightGrams
+        // A tare or cup removal after the shot must not overwrite its recorded yield.
+        if (viewState.value.brew.endedAt != null && sample.decoded &&
+            sampleWeight != null && sampleWeight <= 0.2f &&
+            (activeScaleSamples.lastOrNull { it.decoded }?.weightGrams ?: 0f) > 2f) {
+            activeScaleBrewStart = null
+            activeScaleCaptureUntil = null
+            return
+        }
         activeScaleSamples += sample
         val recordedSamples = activeScaleSamples.toList()
         val currentBrew = viewState.value.brew

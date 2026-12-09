@@ -60,7 +60,7 @@ def validate_program(program):
     phases=program.get('phases');check(isinstance(phases,list) and phases,'Program needs a phase')
     ids=set();available=set()
     for phase in phases:
-        fields(phase,'id name control maximumDurationMillis minimumDurationMillis ramp exitConditions conditionOperator adaptiveFlowProbe targetSource entryCaptures exitCaptures secondaryLimit temperatureC stabilityDurationMillis','phase')
+        fields(phase,'id name control maximumDurationMillis minimumDurationMillis ramp exitConditions conditionOperator adaptiveFlowProbe targetSource entryCaptures exitCaptures secondaryLimit temperatureC stabilityDurationMillis startsExtraction','phase')
         ident=phase.get('id');check(isinstance(ident,str) and ident and ident not in ids,'Phase IDs must be unique');ids.add(ident)
         maximum=phase.get('maximumDurationMillis');minimum=phase.get('minimumDurationMillis',0)
         check(integer(maximum,1) and integer(minimum,0,maximum),'Invalid phase duration')
@@ -73,6 +73,7 @@ def validate_program(program):
         check(mode!='pump_pause' or ramp.get('style','Instant')=='Instant','Pause cannot ramp')
         check(phase.get('conditionOperator','Or') in {'Or','And'},'Invalid condition operator')
         check(isinstance(phase.get('name',''),str),'Phase name must be text')
+        check(isinstance(phase.get('startsExtraction',False),bool),'Extraction marker must be boolean')
         check(isinstance(phase.get('exitConditions',[]),list),'Exit conditions must be a list')
         for condition in phase.get('exitConditions',[]):
             fields(condition,'metric comparison threshold scope','condition')

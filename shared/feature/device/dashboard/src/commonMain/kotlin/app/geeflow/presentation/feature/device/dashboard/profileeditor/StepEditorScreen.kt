@@ -358,6 +358,13 @@ private fun ControlPane(
                 }
             }
         }
+        VerticalSpacer(16.dp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Start of extraction", modifier = Modifier.weight(1f))
+            androidx.compose.material3.Switch(checked = state.startsExtraction, onCheckedChange = {
+                onEvent(StepEditorEvent.ExtractionMarkerChanged(it))
+            })
+        }
         VerticalSpacer(24.dp)
         if (state.type != StepType.Wait) {
             GeeFlowSlider(

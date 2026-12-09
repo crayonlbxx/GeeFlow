@@ -22,6 +22,9 @@ class WendougeeProfileCompiler(
     private val format: WendougeeProfileFormat = WendougeeProfileFormat.Legacy,
 ) {
 
+    // The machine protocol is an allowlist of register values, not serialized profile JSON.
+    // App-only metadata such as phase extraction markers stays on the original profile.
+    // Reject unsupported control semantics before compiling; do not silently discard them.
     fun buildProfileWrites(profile: BrewProfile, isBinding: Boolean = false): List<ProfileWrite> {
         val isWeight = profile.finishCondition is Condition.Weight
         val targetValue = when (val cond = profile.finishCondition) {

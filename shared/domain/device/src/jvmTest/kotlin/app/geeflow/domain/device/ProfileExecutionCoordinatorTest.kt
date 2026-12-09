@@ -79,6 +79,7 @@ class ProfileExecutionCoordinatorTest {
             withTimeout(4000) { fixture.coordinator.state.first { it.trace?.measurements?.isNotEmpty() == true } }
             fixture.coordinator.stop(1)
             withTimeout(4000) { fixture.saved.first { it.isNotEmpty() } }
+            assertEquals("user_stop", fixture.saved.value.single().executionTrace!!.endReason)
             val saved = fixture.saved.value.single().executionTrace!!.machineDiagnostics.single()
             assertEquals("modbus_response_frame", saved.type)
             assertEquals("false", saved.fields["crcValid"])
@@ -464,6 +465,30 @@ class ProfileExecutionCoordinatorTest {
     }
 
     @Test
+    fun `BOOKOO reported flow triggers predictive cutoff before target`() = runBlocking {
+        val fixture = Fixture()
+        var weight = 0f
+        val profile = BrewProfile(
+            userId = 1, name = "Predictive", description = "",
+            program = BrewProgram.Phases(listOf(BrewPhase("phase", control = PhaseControl.Pressure(6f), maximumDurationMillis = 5_000))),
+            finishCondition = Condition.Weight(60f),
+        )
+        val cutoff = AppWeightCutoff(30f, WeightCutoffSource.Bookoo, { true }, {
+            BookooScaleReading(BookooScaleFrame(1_000, weight, 3f, 100), Clock.System.now(), "")
+        })
+        try {
+            fixture.coordinator.start(1, profile, cutoff)
+            delay(100)
+            weight = 28.5f
+            withTimeout(4_000) { fixture.coordinator.state.first { !it.active && !it.stopPending } }
+            assertEquals("app_weight_goal", fixture.coordinator.state.value.trace?.endReason)
+            assertEquals(1, fixture.stops)
+        } finally {
+            fixture.scope.cancel()
+        }
+    }
+
+    @Test
     fun `unexpected native stop below the weight target is not recorded as a successful finish`() = runBlocking {
         val fixture = Fixture()
         val profile = BrewProfile(
@@ -615,6 +640,7 @@ class ProfileExecutionCoordinatorTest {
             fixture.coordinator.setForeground(false)
             withTimeout(4000) { fixture.coordinator.state.first { !it.active } }
             assertEquals(1, fixture.stops)
+            assertEquals("app_backgrounded", fixture.coordinator.state.value.trace?.endReason)
             assertEquals(1, fixture.writes.value.size)
         } finally {
             fixture.scope.cancel()

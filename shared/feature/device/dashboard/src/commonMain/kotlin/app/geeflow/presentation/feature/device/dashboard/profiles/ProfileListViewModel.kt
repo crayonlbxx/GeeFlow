@@ -208,6 +208,10 @@ internal class ProfileListViewModel(
                 temperatureC = point.brewBoilerTempC,
             )
         }
+        val scaleSamples = getBrewHistoryScaleSamplesUseCase(entry.id)
+        val recordedWeight = entry.executionTrace?.finalScaleWeightGrams?.takeIf { it.isFinite() && it > 0.2f }
+            ?: scaleSamples.lastOrNull { it.decoded && (it.weightGrams ?: 0f) > 0.2f }?.weightGrams
+        val historyWeight = recoverHistoryWeight(entry.finalWeightGrams, recordedWeight)
         emitEvent(
             ShowHistoryBrew(
                 name = entry.displayName(),
@@ -216,7 +220,7 @@ internal class ProfileListViewModel(
                 phaseProgram = entry.profileProgram ?: entry.executionTrace?.profile?.program ?: entry.profileSteps.toProgram(),
                 phaseTransitions = entry.executionTrace?.transitions.orEmpty(),
                 data = data,
-                scaleSamples = getBrewHistoryScaleSamplesUseCase(entry.id),
+                scaleSamples = scaleSamples,
                 targetData = entry.executionTrace?.toTargetData()
                     ?: entry.profileRecording?.toTargetData()
                     ?: entry.profileSteps.toTargetData(),
@@ -230,7 +234,7 @@ internal class ProfileListViewModel(
                 grindSetting = entry.grindSetting,
                 extractionStartMillis = entry.extractionStartMillis,
                 extractionStartEstimated = entry.extractionStartEstimated,
-                finalWeightGrams = entry.finalWeightGrams,
+                finalWeightGrams = historyWeight,
                 recipeRatio = entry.recipeRatio,
                 recipeTargetGrams = entry.recipeTargetGrams,
                 recordedPhaseIds = entry.executionTrace?.targets.orEmpty().mapNotNull { it.phaseId }.toSet(),
@@ -382,3 +386,6 @@ private val HistoryDateTimeFormat = LocalDateTime.Format {
 
 private fun Instant.formatted(): String =
     HistoryDateTimeFormat.format(toLocalDateTime(TimeZone.currentSystemDefault()))
+
+internal fun recoverHistoryWeight(metadata: Float?, recorded: Float?): Float? =
+    if ((metadata == null || metadata == 0f) && recorded != null && recorded > 0.2f) recorded else metadata

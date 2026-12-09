@@ -44,6 +44,7 @@ data class BrewPhase(
     val secondaryLimit: SecondaryLimit? = null,
     val temperatureC: Float? = null,
     val stabilityDurationMillis: Long = 0,
+    val startsExtraction: Boolean = false,
 
 )
 

@@ -12,6 +12,18 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class HistoryTableDataTest {
+    @Test fun `tagged stage sets split and sequences retain start peak and end`() {
+        val program = BrewProgram.Phases(listOf(
+            BrewPhase("a", "Fill", PhaseControl.Flow(2f), 5000),
+            BrewPhase("b", "Main", PhaseControl.Pressure(8f), 5000, startsExtraction = true),
+        ))
+        val result = historyTableData(program, listOf(PhaseTransition(2000, "a", PhaseExitReason.MaximumDuration)),
+            mapOf(0f to point(pressure = 1f, weight = 0f, volume = 0f), 2f to point(pressure = 7f, weight = 0f, volume = 0f), 4f to point(pressure = 3f, weight = 0f, volume = 0f)),
+            emptyList(), 4.0, null)
+        assertEquals(2.0, result.preinfusion.durationSeconds)
+        assertEquals("1.0→7.0→3.0", result.total.pressureSequence)
+    }
+
     @Test
     fun `named extraction stage splits into two phases and interpolates cumulative samples`() {
         val program = BrewProgram.Phases(listOf(

@@ -328,7 +328,7 @@ private fun HistoryTable(
     extraction: HistoryTableRow,
     total: HistoryTableRow,
 ) {
-    val weights = listOf(1.4f, .9f, .9f, .9f, 1f, 1f, 1f)
+    val weights = listOf(1.2f, .75f, .75f, .75f, .8f, 1.5f, 1.5f)
     val headers = listOf("", stringResource(Res.string.dashboard_shot_time),
         stringResource(Res.string.dashboard_shot_weight), stringResource(Res.string.dashboard_shot_water),
         stringResource(Res.string.dashboard_shot_brew_temperature), stringResource(Res.string.dashboard_shot_pump_flow),
@@ -352,8 +352,8 @@ private fun HistoryTable(
 private fun HistoryTableRowContent(row: HistoryTableRow, name: String, weights: List<Float>, total: Boolean = false) {
     SummaryRow(listOf(name, row.durationSeconds.asPreciseSeconds(), row.weightGrams.asGrams(),
         row.volumeMl.asMillilitres(false), row.temperatureC?.let { "${it.oneDecimal()} °C" } ?: "—",
-        row.flowMlPerSecond?.let { "${it.oneDecimal()} ml/s" } ?: "—",
-        row.pressureBar?.let { "${it.oneDecimal()} bar" } ?: "—"), weights, total = total)
+        row.flowSequence ?: "—",
+        row.pressureSequence ?: "—"), weights, total = total)
 }
 
 @Composable

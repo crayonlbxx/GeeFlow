@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.geeflow.data.device.BookooScaleConnection
 import app.geeflow.navigation.NavEvent
 import app.geeflow.presentation.feature.device.dashboard.livecontrol.*
+import app.geeflow.presentation.feature.device.dashboard.main.rememberScaleReadingConfirmation
 import app.geeflow.presentation.feature.device.dashboard.main.tareScaleBeforeBrew
 import app.geeflow.navigation.Navigator
 import app.geeflow.navigation.NavigatorEffect
@@ -91,6 +92,7 @@ internal fun ProfileEditorScreen(
     val snackbarState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val scale = koinInject<BookooScaleConnection>()
+    val scaleConfirmation = rememberScaleReadingConfirmation()
     val ok = stringResource(CoreRes.string.common_ok)
 
     NavigatorEffect(navigator, viewModel.navEvent)
@@ -140,6 +142,7 @@ internal fun ProfileEditorScreen(
                     } else if (event == TestClicked) {
                         coroutineScope.launch {
                             if (!tareScaleBeforeBrew(scale, snackbarState, coroutineScope)) return@launch
+                    if ((!scale.state.value.connected || !scale.state.value.receiving) && !scaleConfirmation.confirm()) return@launch
                             viewModel.handleEvent(event)
                         }
                     } else viewModel.handleEvent(event)

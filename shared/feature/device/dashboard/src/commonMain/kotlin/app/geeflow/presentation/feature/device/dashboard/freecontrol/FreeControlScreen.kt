@@ -72,6 +72,7 @@ import app.geeflow.presentation.feature.device.dashboard.freecontrol.FreeControl
 import app.geeflow.presentation.feature.device.dashboard.freecontrol.FreeControlEvent.TargetChanged
 import app.geeflow.presentation.feature.device.dashboard.freecontrol.FreeControlEvent.ToggleChartVisibility
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardViewState.DashboardChartType
+import app.geeflow.presentation.feature.device.dashboard.main.rememberScaleReadingConfirmation
 import app.geeflow.presentation.feature.device.dashboard.main.tareScaleBeforeBrew
 import app.geeflow.presentation.feature.device.dashboard.model.BrewChartModel
 import app.geeflow.ui.EventsDispatcher
@@ -108,6 +109,7 @@ internal fun FreeControlScreen(
     val snackbarState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val scale = koinInject<BookooScaleConnection>()
+    val scaleConfirmation = rememberScaleReadingConfirmation()
     val defaultProfileName = stringResource(Res.string.free_control_default_profile_name)
 
     LaunchedEffect(Unit) {
@@ -132,6 +134,7 @@ internal fun FreeControlScreen(
             if (event == StartClicked) {
                 coroutineScope.launch {
                     if (!tareScaleBeforeBrew(scale, snackbarState, coroutineScope)) return@launch
+                    if ((!scale.state.value.connected || !scale.state.value.receiving) && !scaleConfirmation.confirm()) return@launch
                     viewModel.handleEvent(event)
                 }
             } else viewModel.handleEvent(event)

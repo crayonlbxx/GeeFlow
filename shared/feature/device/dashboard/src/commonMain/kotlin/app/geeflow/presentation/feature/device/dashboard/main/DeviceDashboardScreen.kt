@@ -111,6 +111,7 @@ internal fun DeviceDashboardScreen(
     val liveService = rememberLiveBrewServiceStarter()
     val localRecipes by liveService.recipes.recipes.collectAsStateWithLifecycle()
     val scale = koinInject<BookooScaleConnection>()
+    val scaleConfirmation = rememberScaleReadingConfirmation()
     val scaleState by scale.state.collectAsStateWithLifecycle()
     var previousScaleStatus by remember { mutableStateOf<String?>(null) }
     val scaleStatus = when {
@@ -178,6 +179,7 @@ internal fun DeviceDashboardScreen(
             if (event is BrewClicked || event is ManualBrewClicked) {
                 coroutineScope.launch {
                     if (!tareScaleBeforeBrew(scale, snackbarState, coroutineScope)) return@launch
+                    if ((!scale.state.value.connected || !scale.state.value.receiving) && !scaleConfirmation.confirm()) return@launch
                     viewModel.handleEvent(event)
                 }
             } else {
@@ -251,6 +253,7 @@ internal fun DeviceDashboardScreen(
                 )
                 coroutineScope.launch {
                     if (!tareScaleBeforeBrew(scale, snackbarState, coroutineScope)) return@launch
+                    if ((!scale.state.value.connected || !scale.state.value.receiving) && !scaleConfirmation.confirm()) return@launch
                     liveService.startRecipe(viewState.device.id, scaleId, shotRecipe)?.let { message ->
                         liveService.requestNotificationPermission()
                         snackbarState.showSnackbar(message)

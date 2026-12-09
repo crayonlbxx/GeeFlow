@@ -60,6 +60,7 @@ internal data class ProfileEditorViewState(
         val conditionOperator: ConditionOperator = ConditionOperator.Or,
         val experimental: Boolean = false,
         val adaptiveFlowProbe: AdaptiveFlowProbe? = null,
+        val startsExtraction: Boolean = false,
 
     )
 

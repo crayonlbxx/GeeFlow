@@ -32,6 +32,7 @@ internal data class StepEditorViewState(
     val input: StepInput? = null,
     val type: StepType = source.type,
     val name: String = source.phaseName,
+    val startsExtraction: Boolean = source.startsExtraction,
     val pressure: String = if (source.type == StepType.Pressure) source.value.toString() else "9",
     val flow: String = if (source.type == StepType.Flow) source.value.toString() else "4",
     val rampStyle: RampStyle = source.ramp.style,

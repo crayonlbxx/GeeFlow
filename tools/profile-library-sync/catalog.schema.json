@@ -440,6 +440,9 @@
         "stabilityDurationMillis": {
           "type": "integer",
           "minimum": 0
+        },
+        "startsExtraction": {
+          "type": "boolean"
         }
       },
       "required": [
