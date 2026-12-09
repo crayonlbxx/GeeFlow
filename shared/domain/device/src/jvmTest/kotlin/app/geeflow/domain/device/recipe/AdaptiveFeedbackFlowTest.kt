@@ -84,7 +84,7 @@ class AdaptiveFeedbackFlowTest {
         })
     }
 
-    @Test fun measuredPressureFreezesThenReducesTheTargetAndLatchesStop() {
+    @Test fun measuredPressureFreezesAndReducesTheTargetWithoutAnImplicitNineBarStop() {
         val engine = engine(useWeight = false)
         engine.tick(0, frame(0, .5f, 1f, 0f))
         engine.pressureSent(2f, 250)
@@ -93,8 +93,10 @@ class AdaptiveFeedbackFlowTest {
         assertTrue("measured_pressure_freeze" in frozen.constraints)
         val reduced = engine.tick(750, frame(750, 8f, 1f, 2f))
         assertTrue(assertNotNull(reduced.appliedPressureBar) <= 1.5f)
-        assertEquals("pressure_limit", engine.tick(1_000, frame(1_000, 9f, 1f, 3f)).finish)
-        assertNull(engine.tick(1_250, frame(1_250, 0f, 0f, 3f)).appliedPressureBar)
+        val atNineBar = engine.tick(1_000, frame(1_000, 9f, 1f, 3f))
+        assertNull(atNineBar.finish)
+        assertNotNull(atNineBar.appliedPressureBar)
+        assertNotNull(engine.tick(1_250, frame(1_250, 0f, 0f, 3f)).appliedPressureBar)
     }
 
     @Test fun volumeLimitCountsThisShotAndScaleYieldCanEndItEarlier() {

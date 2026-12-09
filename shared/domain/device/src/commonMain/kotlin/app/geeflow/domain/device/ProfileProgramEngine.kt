@@ -69,7 +69,9 @@ class ProfileProgramEngine(
     fun tick(elapsedMillis: Long, telemetry: BrewTelemetry): Output {
         finished?.let { return Output(finish = it) }
         require(elapsedMillis >= lastEvaluation) { "Execution time must be monotonic" }
-        val scaleWeightHasPriority = profile.finishCondition is Condition.Weight
+        // A configured weight goal only takes priority while a usable scale sample exists.
+        // Without scale telemetry, the recipe's own phase and time/volume finish must run.
+        val scaleWeightHasPriority = scaleWeightHasPriority(elapsedMillis, telemetry)
         if (!simulation && !scaleWeightHasPriority && elapsedMillis >= deadline) {
             finished = "profile_timeout"
             return Output(finish = finished)
@@ -122,7 +124,7 @@ class ProfileProgramEngine(
     }
 
     private fun phases(phases: List<BrewPhase>, elapsed: Long, telemetry: BrewTelemetry): Output {
-        val scaleHoldPhaseIndex = if (profile.finishCondition is Condition.Weight) {
+        val scaleHoldPhaseIndex = if (scaleWeightHasPriority(elapsed, telemetry)) {
             phases.indexOfLast { it.control != PhaseControl.PumpPause }
         } else -1
         while (index < phases.size) {
@@ -241,6 +243,13 @@ class ProfileProgramEngine(
         return Output(finish = "program_complete")
     }
 
+    private fun scaleWeightHasPriority(elapsed: Long, telemetry: BrewTelemetry): Boolean {
+        if (!finishWeightHandledExternally && profile.finishCondition !is Condition.Weight) return false
+        val weight = telemetry[BrewMetric.CupWeight]?.takeIf { it.isFinite() && it >= 0f } ?: return false
+        val sampledAt = telemetry.sampledAtMillis[BrewMetric.CupWeight] ?: return true
+        return sampledAt <= elapsed && elapsed - sampledAt <= SCALE_WEIGHT_FRESH_MILLIS
+    }
+
     private fun fresh(metric: BrewMetric, elapsed: Long, telemetry: BrewTelemetry, maximumAge: Long): Float {
         val sampledAt = requireNotNull(telemetry.sampledAtMillis[metric]) { "Missing measurement timestamp: $metric" }
         require(sampledAt <= elapsed && elapsed - sampledAt <= maximumAge) { "Stale measurement: $metric" }
@@ -304,3 +313,4 @@ class ProfileProgramEngine(
 
 private const val MINIMUM_RECORDING_TIMEOUT_MS = 30000L
 private const val MILLISECONDS_PER_SECOND = 1000f
+private const val SCALE_WEIGHT_FRESH_MILLIS = 1000L

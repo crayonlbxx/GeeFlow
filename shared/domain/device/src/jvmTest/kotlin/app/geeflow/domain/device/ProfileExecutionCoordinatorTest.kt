@@ -207,7 +207,7 @@ class ProfileExecutionCoordinatorTest {
     }
 
     @Test
-    fun `stale scale falls back to the programmed recipe timing`() = runBlocking {
+    fun `stale scale data cannot control the profile weight stop`() = runBlocking {
         val fixture = Fixture()
         val reading = BookooScaleReading(
             BookooScaleFrame(1_000, 0f, 0f, 100),
@@ -225,7 +225,7 @@ class ProfileExecutionCoordinatorTest {
             fixture.coordinator.start(1, fixture.profile.copy(finishCondition = Condition.Weight(30f)), cutoff)
             withTimeout(4_000) { fixture.coordinator.state.first { !it.active } }
 
-            assertEquals("program_complete", fixture.coordinator.state.value.trace?.endReason)
+            assertEquals("Required measurement lost", fixture.coordinator.state.value.trace?.endReason)
             assertEquals(1, fixture.stops)
         } finally {
             fixture.scope.cancel()
@@ -247,7 +247,7 @@ class ProfileExecutionCoordinatorTest {
 
         try {
             fixture.coordinator.start(1, profile, cutoff)
-            withTimeout(4_000) { fixture.writes.first { it.isNotEmpty() } }
+            withTimeout(4_000) { fixture.device.first { it.brewStatus == DeviceState.BrewStatus.Profile } }
             fixture.device.update { it.copy(weight = 30f, telemetryTime = Clock.System.now()) }
             val manualStop = async { fixture.coordinator.stop(1) }
             withTimeout(4_000) { manualStop.await() }
