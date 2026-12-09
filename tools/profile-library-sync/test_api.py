@@ -175,7 +175,7 @@ class CatalogApiTests(unittest.TestCase):
             lambda p: p['phases'][0].update(exitConditions=None),
             lambda p: p['recipe'].update(diagnostics='invalid report'),
             lambda p: p['recipe']['source'].update(sha256='z'*64),
-            lambda p: p.update(execution={'maximumTotalDurationMillis':75000}),
+            lambda p: p.update(execution={'maximumTotalDurationMillis':86400001}),
             lambda p: p.update(unrecognizedController='unsafe'),
             lambda p: p['phases'][-1]['ramp'].update(source={'kind':'CapturedValue','capture':'undefined'}),
         ):
@@ -183,6 +183,14 @@ class CatalogApiTests(unittest.TestCase):
             status,_,_=self.request('PUT',revision=0,body=catalog)
             self.assertEqual(status,400)
         self.assertEqual(self.request()[1]['revision'],0)
+
+    def test_phase_starts_extraction_default_is_accepted(self):
+        record = self.profile_record()
+        record['profile']['program']['phases'][0]['startsExtraction'] = False
+        catalog = {'schemaVersion': 1, 'revision': 0, 'profiles': [record]}
+        status, saved, _ = self.request('PUT', revision=0, body=catalog)
+        self.assertEqual(status, 200)
+        self.assertIs(saved['profiles'][0]['profile']['program']['phases'][0]['startsExtraction'], False)
 
 
 if __name__ == "__main__":

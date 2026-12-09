@@ -342,7 +342,9 @@ internal fun ProfileList(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(syncStatus)
-                    viewState.profileLibrarySyncState.message?.let { Text(it) }
+                    if (viewState.profileLibrarySyncState.phase != ProfileLibrarySyncState.Phase.Error) {
+                        viewState.profileLibrarySyncState.message?.let { Text(it) }
+                    }
                 }
             },
             confirmButton = {
