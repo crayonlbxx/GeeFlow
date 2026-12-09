@@ -37,6 +37,7 @@ data class PortableBrewProfile(
     val autoLinkOpen: Boolean = false,
     val singleDoseSettings: SingleDoseSettings = SingleDoseSettings(),
     val program: BrewProgram,
+    val intendedRatio: Float = 2f,
 ) {
     fun toLocalProfile(userId: Long, position: Int, id: Long = BrewProfile.NEW_ID): BrewProfile {
         program.validate()
@@ -50,6 +51,7 @@ data class PortableBrewProfile(
             singleDoseSettings = singleDoseSettings,
             program = program,
             position = position,
+            intendedRatio = intendedRatio,
         )
     }
 }
@@ -61,6 +63,7 @@ fun BrewProfile.toPortableProfile() = PortableBrewProfile(
     autoLinkOpen = autoLinkOpen,
     singleDoseSettings = singleDoseSettings,
     program = program,
+    intendedRatio = intendedRatio,
 )
 
 @Serializable

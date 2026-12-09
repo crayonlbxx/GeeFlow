@@ -56,6 +56,7 @@ import androidx.compose.ui.tooling.preview.PreviewWrapper
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.geeflow.data.device.BookooScaleConnection
 import app.geeflow.navigation.Navigator
 import app.geeflow.navigation.NavigatorEffect
 import app.geeflow.presentation.feature.device.dashboard.components.BrewButtonState
@@ -71,6 +72,8 @@ import app.geeflow.presentation.feature.device.dashboard.freecontrol.FreeControl
 import app.geeflow.presentation.feature.device.dashboard.freecontrol.FreeControlEvent.TargetChanged
 import app.geeflow.presentation.feature.device.dashboard.freecontrol.FreeControlEvent.ToggleChartVisibility
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardViewState.DashboardChartType
+import app.geeflow.presentation.feature.device.dashboard.main.rememberScaleReadingConfirmation
+import app.geeflow.presentation.feature.device.dashboard.main.tareScaleBeforeBrew
 import app.geeflow.presentation.feature.device.dashboard.model.BrewChartModel
 import app.geeflow.ui.EventsDispatcher
 import app.geeflow.ui.components.GeeFlowOutlinedTextField
@@ -93,6 +96,7 @@ import geeflow.shared.feature.device.dashboard.generated.resources.free_control_
 import geeflow.shared.feature.device.dashboard.generated.resources.free_control_rename_dialog_title
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
 import kotlin.math.roundToInt
 import geeflow.shared.core.ui.generated.resources.Res as CoreRes
 
@@ -104,6 +108,8 @@ internal fun FreeControlScreen(
     val viewState by viewModel.viewState.collectAsStateWithLifecycle()
     val snackbarState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+    val scale = koinInject<BookooScaleConnection>()
+    val scaleConfirmation = rememberScaleReadingConfirmation()
     val defaultProfileName = stringResource(Res.string.free_control_default_profile_name)
 
     LaunchedEffect(Unit) {
@@ -121,7 +127,19 @@ internal fun FreeControlScreen(
         }
     }
 
-    FreeControlContent(viewState = viewState, snackbarState = snackbarState, onEvent = viewModel::handleEvent)
+    FreeControlContent(
+        viewState = viewState,
+        snackbarState = snackbarState,
+        onEvent = { event ->
+            if (event == StartClicked) {
+                coroutineScope.launch {
+                    if (!tareScaleBeforeBrew(scale, snackbarState, coroutineScope)) return@launch
+                    if ((!scale.state.value.connected || !scale.state.value.receiving) && !scaleConfirmation.confirm()) return@launch
+                    viewModel.handleEvent(event)
+                }
+            } else viewModel.handleEvent(event)
+        },
+    )
 
     if (viewState.showRenameDialog) {
         RenameProfileDialog(
@@ -168,7 +186,7 @@ private fun FreeControlContent(
                     }
                 }
             }
-            SnackbarHost(snackbarState, Modifier.align(Alignment.BottomCenter))
+            SnackbarHost(snackbarState, Modifier.align(Alignment.Center))
         }
     }
 }

@@ -22,9 +22,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -35,16 +37,15 @@ import androidx.compose.ui.unit.sp
 import app.geeflow.data.brew.model.BrewProgram
 import app.geeflow.data.brew.model.BrewScaleSample
 import app.geeflow.data.brew.model.PhaseTransition
+import app.geeflow.presentation.feature.device.dashboard.main.GrindSettingRow
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardEvent
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardViewState
-import app.geeflow.presentation.feature.device.dashboard.main.shotDurationSeconds
 import app.geeflow.presentation.feature.device.dashboard.model.ChartData
 import app.geeflow.presentation.feature.device.dashboard.model.historyTableData
 import app.geeflow.presentation.feature.device.dashboard.model.HistoryTableRow
 import app.geeflow.presentation.feature.device.dashboard.profiles.ProfileListViewState
 import geeflow.shared.feature.device.dashboard.generated.resources.Res
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_history_index
-import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_history_last_sample
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_shot_date
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_decent_shot_history
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_shot_dose
@@ -76,6 +77,8 @@ internal fun BrewShotSummaryFooter(
     profiles: ProfileListViewState,
     measurements: Map<Float, ChartData>,
     scaleSamples: List<BrewScaleSample>,
+    shotEndSeconds: Double?,
+    finalWeightGrams: Float?,
     phaseProgram: BrewProgram?,
     phaseTransitions: List<PhaseTransition>,
     inProgress: Boolean,
@@ -85,8 +88,13 @@ internal fun BrewShotSummaryFooter(
     modifier: Modifier = Modifier,
 ) {
     val brew = state.brew
-    val historyTable = historyTableData(phaseProgram, phaseTransitions, measurements, scaleSamples,
-        brew.shotDurationSeconds, brew.finalWeightGrams, brew.recordedPhaseIds)
+    val historyTable = historyTableData(
+        phaseProgram, phaseTransitions, measurements, scaleSamples, shotEndSeconds,
+        finalWeightGrams, brew.recordedPhaseIds,
+        recordedExtractionStartMillis = brew.extractionStartMillis.takeIf {
+            phaseProgram == null && brew.extractionStartEstimated == false
+        } ?: Long.MAX_VALUE.takeIf { phaseProgram == null && brew.isLiveRecipe },
+    )
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val historyIndex = profiles.history.indexOfFirst { it.id == brew.historyId?.toString() }
         val narrow = maxWidth < 600.dp
@@ -161,6 +169,24 @@ private fun ShotMetadata(
 ) {
     val brew = state.brew
     val isHistory = state.brew.historyId != null
+    val sourceGrind = if (isHistory || brew.startedAt != null) brew.grindSetting.orEmpty() else state.grindDraft
+    val grindFieldState = key(brew.historyId, brew.startedAt) { rememberTextFieldState(initialText = sourceGrind) }
+    LaunchedEffect(sourceGrind) {
+        if (grindFieldState.text.toString() != sourceGrind) grindFieldState.edit { replace(0, length, sourceGrind) }
+    }
+    fun updateGrind(value: String) {
+        if (isHistory || brew.startedAt != null) {
+            onEvent(DeviceDashboardEvent.GrindSettingChanged(value, historyId = brew.historyId))
+            if (isHistory) brew.historyId?.let { id ->
+                onHistoryGrindSettingChanged(id.toString(), value.trim().takeIf(String::isNotEmpty))
+            }
+        } else onEvent(DeviceDashboardEvent.GrindDraftChanged(value))
+    }
+    val historyGrind = if (isHistory) {
+        "${stringResource(Res.string.dashboard_grind)} ${brew.grindSetting?.takeIf(String::isNotBlank) ?: "—"}"
+    } else {
+        null
+    }
     if (compact) {
         Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (isHistory) {
@@ -179,6 +205,7 @@ private fun ShotMetadata(
                         brew.startedAt?.let(::formatShotDate) ?: stringResource(Res.string.dashboard_shot_date),
                         brew.name.ifBlank { null },
                         brew.doseGrams?.let { stringResource(Res.string.dashboard_shot_dose, it.oneDecimal()) },
+                        historyGrind,
                     ).joinToString(" · "),
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
@@ -198,6 +225,7 @@ private fun ShotMetadata(
                         listOfNotNull(
                             brew.name.ifBlank { null },
                             brew.doseGrams?.let { stringResource(Res.string.dashboard_shot_dose, it.oneDecimal()) },
+                            historyGrind,
                         ).joinToString(" · ").ifBlank { "—" },
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
@@ -206,21 +234,8 @@ private fun ShotMetadata(
                 }
             }
             if (showGrind) {
-                OutlinedTextField(
-                    value = if (isHistory || brew.startedAt != null) brew.grindSetting.orEmpty() else state.grindDraft,
-                    onValueChange = {
-                        if (isHistory || brew.startedAt != null) {
-                            onEvent(DeviceDashboardEvent.GrindSettingChanged(it))
-                            if (isHistory) brew.historyId?.let { id ->
-                                onHistoryGrindSettingChanged(id.toString(), it.trim().takeIf(String::isNotEmpty))
-                            }
-                        } else onEvent(DeviceDashboardEvent.GrindDraftChanged(it))
-                    },
-                    label = { Text(stringResource(Res.string.dashboard_grind)) },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f).heightIn(min = 52.dp),
-                )
+                GrindSettingRow(grindFieldState, onCommit = { updateGrind(grindFieldState.text.toString()) },
+                    modifier = Modifier.weight(1f), compact = true)
             }
             if (isHistory) {
                 IconButton(
@@ -264,6 +279,9 @@ private fun ShotMetadata(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
+                historyGrind?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             if (isHistory) {
                 IconButton(
@@ -275,22 +293,8 @@ private fun ShotMetadata(
                 }
             }
         }
-        if (showGrind) OutlinedTextField(
-            value = if (isHistory || brew.startedAt != null) brew.grindSetting.orEmpty() else state.grindDraft,
-            onValueChange = {
-                if (isHistory || brew.startedAt != null) {
-                    onEvent(DeviceDashboardEvent.GrindSettingChanged(it))
-                    if (isHistory) brew.historyId?.let { id ->
-                        onHistoryGrindSettingChanged(id.toString(), it.trim().takeIf(String::isNotEmpty))
-                    }
-                }
-                else onEvent(DeviceDashboardEvent.GrindDraftChanged(it))
-            },
-            label = { Text(stringResource(Res.string.dashboard_grind)) },
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (showGrind) GrindSettingRow(grindFieldState, onCommit = { updateGrind(grindFieldState.text.toString()) },
+            modifier = Modifier.fillMaxWidth(), compact = true)
     }
 }
 
@@ -300,7 +304,7 @@ private fun HistoryTable(
     extraction: HistoryTableRow,
     total: HistoryTableRow,
 ) {
-    val weights = listOf(1.4f, .9f, .9f, .9f, 1f, 1f, 1f)
+    val weights = listOf(1.2f, .75f, .75f, .75f, .8f, 1.5f, 1.5f)
     val headers = listOf("", stringResource(Res.string.dashboard_shot_time),
         stringResource(Res.string.dashboard_shot_weight), stringResource(Res.string.dashboard_shot_water),
         stringResource(Res.string.dashboard_shot_brew_temperature), stringResource(Res.string.dashboard_shot_pump_flow),
@@ -309,8 +313,6 @@ private fun HistoryTable(
     val extractionLabel = stringResource(Res.string.dashboard_shot_extraction)
     Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
       Column(Modifier.width(720.dp)) {
-        Text(stringResource(Res.string.dashboard_history_last_sample), style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
         SummaryRow(headers, weights, header = true)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         HistoryTableRowContent(preinfusion, preinfusionLabel, weights)
@@ -326,8 +328,8 @@ private fun HistoryTable(
 private fun HistoryTableRowContent(row: HistoryTableRow, name: String, weights: List<Float>, total: Boolean = false) {
     SummaryRow(listOf(name, row.durationSeconds.asPreciseSeconds(), row.weightGrams.asGrams(),
         row.volumeMl.asMillilitres(false), row.temperatureC?.let { "${it.oneDecimal()} °C" } ?: "—",
-        row.flowMlPerSecond?.let { "${it.oneDecimal()} ml/s" } ?: "—",
-        row.pressureBar?.let { "${it.oneDecimal()} bar" } ?: "—"), weights, total = total)
+        row.flowSequence ?: "—",
+        row.pressureSequence ?: "—"), weights, total = total)
 }
 
 @Composable

@@ -26,6 +26,7 @@ class SaveBrewProfileUseCase(
         finishCondition: Condition?,
         program: BrewProgram,
         singleDoseSettings: SingleDoseSettings? = null,
+        intendedRatio: Float = 2f,
     ) {
         program.validate()
         val userId = getSelectedUserUseCase().first()?.id ?: error("no user selected")
@@ -36,6 +37,7 @@ class SaveBrewProfileUseCase(
             finishCondition = finishCondition,
             program = program,
             singleDoseSettings = singleDoseSettings ?: existing.singleDoseSettings,
+            intendedRatio = intendedRatio,
         ) ?: BrewProfile(
             userId = userId,
             name = name,
@@ -43,6 +45,7 @@ class SaveBrewProfileUseCase(
             finishCondition = finishCondition,
             program = program,
             singleDoseSettings = singleDoseSettings ?: SingleDoseSettings(),
+            intendedRatio = intendedRatio,
             position = brewProfileRepository.getBrewProfilesForUser(userId).size,
         )
         brewProfileRepository.addBrewProfile(profile)

@@ -12,6 +12,39 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class HistoryTableDataTest {
+    @Test fun `recorded post soak boundary separates preinfusion from the probe`() {
+        val result = historyTableData(null, emptyList(), mapOf(
+            0f to point(0f, 0f, 0f), 8f to point(2f, 16f, 22f),
+            12f to point(.1f, 22f, 27f), 19f to point(2f, 36f, 40f),
+        ), emptyList(), 19.0, 36f, recordedExtractionStartMillis = 12_000)
+        assertEquals(12.0, result.preinfusion.durationSeconds)
+        assertEquals(7.0, result.extraction.durationSeconds)
+        assertEquals(22f, result.preinfusion.weightGrams)
+        assertEquals(14f, result.extraction.weightGrams)
+    }
+
+    @Test fun `an unreached live boundary puts all readings before extraction`() {
+        val result = historyTableData(null, emptyList(), mapOf(
+            0f to point(0f, 0f, 0f), 5f to point(1f, 6f, 10f),
+        ), emptyList(), 5.0, 6f, recordedExtractionStartMillis = Long.MAX_VALUE)
+        assertEquals(5.0, result.preinfusion.durationSeconds)
+        assertEquals(0.0, result.extraction.durationSeconds)
+        assertEquals(6f, result.preinfusion.weightGrams)
+        assertEquals(0f, result.extraction.weightGrams)
+    }
+
+    @Test fun `tagged stage sets split and sequences retain start peak and end`() {
+        val program = BrewProgram.Phases(listOf(
+            BrewPhase("a", "Fill", PhaseControl.Flow(2f), 5000),
+            BrewPhase("b", "Main", PhaseControl.Pressure(8f), 5000, startsExtraction = true),
+        ))
+        val result = historyTableData(program, listOf(PhaseTransition(2000, "a", PhaseExitReason.MaximumDuration)),
+            mapOf(0f to point(pressure = 1f, weight = 0f, volume = 0f), 2f to point(pressure = 7f, weight = 0f, volume = 0f), 4f to point(pressure = 3f, weight = 0f, volume = 0f)),
+            emptyList(), 4.0, null)
+        assertEquals(2.0, result.preinfusion.durationSeconds)
+        assertEquals("1.0→7.0→3.0", result.total.pressureSequence)
+    }
+
     @Test
     fun `named extraction stage splits into two phases and interpolates cumulative samples`() {
         val program = BrewProgram.Phases(listOf(

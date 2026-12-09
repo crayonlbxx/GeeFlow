@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -42,16 +43,27 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.geeflow.navigation.Navigator
 import app.geeflow.navigation.NavigatorEffect
+import app.geeflow.navigation.NavEvent
 import app.geeflow.navigation.destination.DeviceDashboard
 import app.geeflow.data.device.DeviceControllerProvider
+import app.geeflow.data.device.impl.controller.DemoDeviceController
 import app.geeflow.domain.device.recipe.LiveRecipeCompiler
 import app.geeflow.data.device.BookooScaleConnection
 import app.geeflow.domain.device.LiveBrewTestCoordinator
 import app.geeflow.domain.device.LiveTestMode
 import app.geeflow.domain.device.recipe.LiveRecipeDocument
 import app.geeflow.domain.device.recipe.LiveRecipeJson
+import app.geeflow.domain.device.recipe.LiveRecipeScaleInput
+import app.geeflow.domain.device.recipe.TrackingTestRecipes
+import app.geeflow.domain.device.recipe.usesAdaptiveFeedback
+import app.geeflow.domain.device.recipe.isTrackingTest
+import app.geeflow.domain.device.recipe.summaryExtractionPhaseId
+import app.geeflow.domain.device.recipe.requiresScaleFeedback
 import app.geeflow.presentation.feature.device.dashboard.livecontrol.rememberLiveBrewServiceStarter
+import app.geeflow.presentation.feature.device.dashboard.livecontrol.LiveBrewTestRoute
 import app.geeflow.presentation.feature.device.dashboard.main.ShotRecipeSettings
+import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardEvent.BrewClicked
+import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardEvent.ManualBrewClicked
 import app.geeflow.platform.ForegroundEffect
 import app.geeflow.presentation.feature.device.dashboard.components.BrewCharts
 import app.geeflow.presentation.feature.device.dashboard.components.BrewProfileSummary
@@ -81,7 +93,19 @@ import app.geeflow.ui.theme.GeeFlowScreenPreview
 import app.geeflow.ui.theme.disabled
 import geeflow.shared.core.ui.generated.resources.Res
 import geeflow.shared.core.ui.generated.resources.error_generic
+import geeflow.shared.feature.device.dashboard.generated.resources.Res as DashboardRes
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_adaptive_scale_disconnected_stop
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_adaptive_scale_invalid_stop
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_adaptive_scale_stale_stop
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_scale_tare_failed
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_scale_tared
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_scale_zero_not_confirmed
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
+import kotlin.math.abs
 import org.jetbrains.compose.resources.getString
 import org.koin.compose.koinInject
 
@@ -99,6 +123,7 @@ internal fun DeviceDashboardScreen(
     val liveService = rememberLiveBrewServiceStarter()
     val localRecipes by liveService.recipes.recipes.collectAsStateWithLifecycle()
     val scale = koinInject<BookooScaleConnection>()
+    val scaleConfirmation = rememberScaleReadingConfirmation()
     val scaleState by scale.state.collectAsStateWithLifecycle()
     var previousScaleStatus by remember { mutableStateOf<String?>(null) }
     val scaleStatus = when {
@@ -107,27 +132,14 @@ internal fun DeviceDashboardScreen(
         scaleState.connected -> "waiting"
         else -> "disconnected"
     }
-    LaunchedEffect(scaleStatus) {
-        val previous = previousScaleStatus
-        previousScaleStatus = scaleStatus
-        val message = when {
-            previous == null -> null
-            scaleStatus == "receiving" -> "Scale connected · receiving weight"
-            scaleStatus == "waiting" -> "Scale connected · waiting for weight readings"
-            scaleStatus == "disconnected" && previous != "disconnected" -> "Scale disconnected"
-            else -> null
-        }
-        if (message != null) {
-            snackbarState.currentSnackbarData?.dismiss()
-            snackbarState.showSnackbar(message)
-        }
-    }
     val liveBrewCoordinator = koinInject<LiveBrewTestCoordinator>()
     val liveRun by liveBrewCoordinator.state.collectAsStateWithLifecycle()
     var selectedLiveRecipe by remember { mutableStateOf<LiveRecipeDocument?>(null) }
 
     val provider = koinInject<DeviceControllerProvider>()
     val deviceId = viewState.device.id
+    val demoController = if (viewState.device.isDemo) provider.getController(deviceId) as? DemoDeviceController else null
+    val simulatedGrind = demoController?.grindScenario?.collectAsStateWithLifecycle()?.value
     val ownsLiveShot = liveRun.deviceId == deviceId && liveRun.mode in setOf(
         LiveTestMode.LiveControl,
         LiveTestMode.CommandEncodingProbe,
@@ -137,16 +149,54 @@ internal fun DeviceDashboardScreen(
     val runRecipe = remember(liveRun.recipeSnapshot) {
         liveRun.recipeSnapshot?.let { runCatching { LiveRecipeJson.decode(it) }.getOrNull() }
     }
+    val adaptiveScaleFault = liveRun.fallbackStatus.takeIf {
+        ownsLiveShot && runRecipe?.usesAdaptiveFeedback == true
+    }
+    LaunchedEffect(scaleStatus) {
+        val previous = previousScaleStatus
+        previousScaleStatus = scaleStatus
+        val adaptiveBookooShot = (liveActive || liveStopPending || adaptiveScaleFault != null) &&
+            runRecipe?.usesAdaptiveFeedback == true && liveRun.scaleInput == LiveRecipeScaleInput.Bookoo
+        val message = when {
+            previous == null -> null
+            scaleStatus == "receiving" -> "Scale connected · receiving weight"
+            scaleStatus == "waiting" -> "Scale connected · waiting for weight readings"
+            scaleStatus == "disconnected" && previous != "disconnected" && !adaptiveBookooShot -> "Scale disconnected"
+            else -> null
+        }
+        if (message != null) {
+            snackbarState.currentSnackbarData?.dismiss()
+            snackbarState.showSnackbar(message)
+        }
+    }
+    LaunchedEffect(liveRun.runId, adaptiveScaleFault) {
+        val message = when {
+            adaptiveScaleFault == "scale_disconnected" -> DashboardRes.string.dashboard_adaptive_scale_disconnected_stop
+            adaptiveScaleFault == "scale_stale" -> DashboardRes.string.dashboard_adaptive_scale_stale_stop
+            adaptiveScaleFault?.startsWith("scale_invalid:") == true -> DashboardRes.string.dashboard_adaptive_scale_invalid_stop
+            else -> return@LaunchedEffect
+        }
+        snackbarState.currentSnackbarData?.dismiss()
+        snackbarState.showSnackbar(getString(message), duration = SnackbarDuration.Long)
+    }
     val selectedRecipe = if (liveActive || liveStopPending) runRecipe ?: selectedLiveRecipe else selectedLiveRecipe
+    var demoCupScale by remember(deviceId) { mutableStateOf(true) }
+    val canSimulateCupScale = viewState.device.isDemo && (selectedRecipe?.usesAdaptiveFeedback == true || selectedRecipe?.isTrackingTest == true)
+    val liveWeightAvailable = when {
+        (liveActive || liveStopPending) && liveRun.scaleInput == LiveRecipeScaleInput.Demo -> true
+        (liveActive || liveStopPending) && liveRun.scaleInput == LiveRecipeScaleInput.Bookoo ->
+            scaleState.connected && scaleState.receiving
+        (liveActive || liveStopPending) && liveRun.scaleInput == LiveRecipeScaleInput.None -> false
+        canSimulateCupScale -> demoCupScale
+        else -> scaleState.connected && scaleState.receiving
+    }
     val sameRecipe = selectedRecipe != null && liveRun.deviceId == deviceId && runRecipe?.id == selectedRecipe.id
     val sample = liveRun.lastSample.takeIf { sameRecipe }
     var reportedExtractionRunId by remember { mutableStateOf<Long?>(null) }
     androidx.compose.runtime.LaunchedEffect(liveRun.runId, liveRun.samples, sameRecipe) {
         val runId = liveRun.runId ?: return@LaunchedEffect
         if (!sameRecipe || reportedExtractionRunId == runId) return@LaunchedEffect
-        val extractionPhaseId = runRecipe?.phases?.firstOrNull { phase ->
-            phase.name.trim().equals("Extraction", true) || phase.name.trim().equals("Extraction start", true)
-        }?.id ?: return@LaunchedEffect
+        val extractionPhaseId = runRecipe?.summaryExtractionPhaseId() ?: return@LaunchedEffect
         liveRun.samples.firstOrNull { it.phaseId == extractionPhaseId }?.let { extractionSample ->
             reportedExtractionRunId = runId
             viewModel.handleEvent(DeviceDashboardEvent.ExtractionPhaseStarted(extractionSample.elapsedMillis))
@@ -162,7 +212,17 @@ internal fun DeviceDashboardScreen(
 
     RecipeDashboardContent(
         state = viewState,
-        onEvent = viewModel::handleEvent,
+        onEvent = { event ->
+            if (event is BrewClicked || event is ManualBrewClicked) {
+                coroutineScope.launch {
+                    if (!tareScaleBeforeBrew(scale, snackbarState, coroutineScope)) return@launch
+                    if ((!scale.state.value.connected || !scale.state.value.receiving) && !scaleConfirmation.confirm()) return@launch
+                    viewModel.handleEvent(event)
+                }
+            } else {
+                viewModel.handleEvent(event)
+            }
+        },
         profiles = profileListViewState,
         onProfileListEvent = profileListViewModel::handleEvent,
         snackbarState = snackbarState,
@@ -172,25 +232,35 @@ internal fun DeviceDashboardScreen(
         scaleConnected = scaleState.connected,
         scaleReceiving = scaleState.receiving,
         connectingScale = scaleState.connecting,
-        cupFlowGramsPerSecond = sample?.let { it.reportedCupFlowGramsPerSecond ?: it.derivedCupFlowGramsPerSecond },
+        cupFlowGramsPerSecond = sample?.reportedCupFlowGramsPerSecond,
         scaleWeightGrams = sample?.weightGrams,
         liveSamples = liveRun.samples.takeIf { sameRecipe }.orEmpty(),
         liveIssues = liveIssues,
         liveActive = liveActive,
+        liveWeightAvailable = liveWeightAvailable,
+        onDemoCupScaleChange = if (canSimulateCupScale) ({ enabled -> demoCupScale = enabled }) else null,
+        demoGrindControl = { enabled ->
+            if (demoController != null && simulatedGrind != null) {
+                DemoGrindSelector(simulatedGrind, enabled, demoController::selectGrindScenario)
+            }
+        },
         liveStopPending = liveStopPending,
         onStopLiveRecipe = { coroutineScope.launch { liveBrewCoordinator.stop(deviceId) } },
-            onLiveRecipeSelected = { recipe ->
-            selectedLiveRecipe = recipe
+        onLiveRecipeSelected = { recipe ->
+            if (recipe.id in TrackingTestRecipes.decentEbarIds) {
+                navigator.navigate(NavEvent.To(LiveBrewTestRoute(deviceId, recipe.id)))
+            } else {
+                selectedLiveRecipe = recipe
                 viewModel.handleEvent(
                     DeviceDashboardEvent.LiveRecipeSelected(
+                        id = recipe.id,
                         name = recipe.name,
                         description = recipe.mappings.joinToString("\n"),
-                        extractionPhaseId = recipe.phases.firstOrNull { phase ->
-                            phase.name.trim().equals("Extraction", true) || phase.name.trim().equals("Extraction start", true)
-                        }?.id,
+                        extractionPhaseId = recipe.summaryExtractionPhaseId(),
                     ),
                 )
-            coroutineScope.launch { pagerState.animateScrollToPage(1) }
+                coroutineScope.launch { pagerState.animateScrollToPage(1) }
+            }
         },
         onLiveRecipeFavoriteChanged = liveService.recipes::save,
         onScaleToggle = {
@@ -215,22 +285,54 @@ internal fun DeviceDashboardScreen(
         },
         onStartLiveRecipe = { settings ->
             val recipe = selectedLiveRecipe
-            val scaleId = scaleState.device?.id
             if (recipe == null || liveBrewCoordinator.owns(deviceId) || liveIssues.isNotEmpty()) return@RecipeDashboardContent
-            if (!scaleState.connected || scaleId == null) {
-                coroutineScope.launch { snackbarState.showSnackbar("Connect a BOOKOO scale before starting this recipe") }
-            } else {
+            val adaptive = recipe.usesAdaptiveFeedback
+            val demo = (adaptive || recipe.isTrackingTest) && viewState.device.isDemo
+            val simulateScale = demo && demoCupScale
+            coroutineScope.launch {
+                val scaleAtStart = scale.state.value
+                var scaleId = scaleAtStart.device?.id.takeIf { !demo && scaleAtStart.connected }
+                if (scaleId == null && recipe.requiresScaleFeedback) {
+                    snackbarState.showSnackbar("Connect a BOOKOO scale before starting this recipe")
+                    return@launch
+                }
+                if (scaleId != null) {
+                    if (!tareScaleBeforeBrew(scale, snackbarState, coroutineScope)) return@launch
+                    val currentScale = scale.state.value
+                    if (!currentScale.connected || !currentScale.receiving) {
+                        if (adaptive) {
+                            if (currentScale.connected) {
+                                snackbarState.showSnackbar("Wait for BOOKOO readings or disconnect it to use machine flow.")
+                                return@launch
+                            }
+                            scaleId = null
+                        } else {
+                            if (!scaleConfirmation.confirm()) return@launch
+                            scaleId = null
+                        }
+                    }
+                }
+                if (scaleId == null && !simulateScale && recipe.requiresScaleFeedback) {
+                    snackbarState.showSnackbar("Connect a BOOKOO scale before starting this recipe")
+                    return@launch
+                }
+                if (scaleId == null && !simulateScale && !scaleConfirmation.confirm(pumpOnly = true)) {
+                    return@launch
+                }
+                val scaleWeightHasPriority = scaleId != null || simulateScale
                 val shotRecipe = recipe.copy(
                     settings = recipe.settings.copy(
                         doseGrams = settings.doseGrams,
                         ratio = settings.ratio,
-                        targetWeightGrams = settings.targetGrams,
+                        targetWeightGrams = if (scaleWeightHasPriority) settings.targetGrams else recipe.settings.yieldGrams,
                         useRatio = false,
+                        yieldStopEnabled = scaleWeightHasPriority || recipe.settings.yieldStopEnabled,
+                        deadlineMillis = if (scaleWeightHasPriority) 86_400_000L else recipe.settings.deadlineMillis,
                     ),
                 )
-                liveService.startRecipe(viewState.device.id, scaleId, shotRecipe)?.let { message ->
+                liveService.startRecipe(deviceId, scaleId, shotRecipe, demoScale = simulateScale)?.let { message ->
                     liveService.requestNotificationPermission()
-                    coroutineScope.launch { snackbarState.showSnackbar(message) }
+                    snackbarState.showSnackbar(message)
                 }
             }
         },
@@ -271,6 +373,8 @@ internal fun DeviceDashboardScreen(
                 coroutineScope.launch { pagerState.animateScrollToPage(1) }
             }
 
+            is app.geeflow.presentation.feature.device.dashboard.profiles.ProfileListViewModelEvent.HistoryBrewDeleted ->
+                viewModel.handleEvent(DeviceDashboardEvent.HistoryBrewDeleted(it.id))
             is ShowSnackbar -> coroutineScope.launch {
                 snackbarState.currentSnackbarData?.dismiss()
                 snackbarState.showSnackbar(it.message)
@@ -310,6 +414,52 @@ internal fun DeviceDashboardScreen(
             error = viewState.device.error,
             onEvent = viewModel::handleEvent,
         )
+    }
+}
+
+internal suspend fun tareScaleBeforeBrew(
+    scale: BookooScaleConnection,
+    snackbarState: SnackbarHostState,
+    coroutineScope: kotlinx.coroutines.CoroutineScope,
+): Boolean {
+    if (!scale.state.value.connected) return true
+    val previousReading = scale.state.value.reading
+    try {
+        scale.tare()
+        val confirmedState = withTimeoutOrNull(TARE_CONFIRMATION_TIMEOUT_MILLIS) {
+            scale.state.first { current ->
+                val reading = current.reading
+                current.connected && reading != null && reading !== previousReading &&
+                    abs(reading.frame.weightGrams) <= TARE_ZERO_TOLERANCE_GRAMS
+            }
+        }
+        if (confirmedState == null) {
+            val message = getString(DashboardRes.string.dashboard_scale_zero_not_confirmed)
+            coroutineScope.launch { snackbarState.showTransientSnackbar(message) }
+            return true
+        }
+        val message = getString(DashboardRes.string.dashboard_scale_tared)
+        coroutineScope.launch { snackbarState.showTransientSnackbar(message) }
+        return true
+    } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        val message = getString(DashboardRes.string.dashboard_scale_tare_failed)
+        coroutineScope.launch { snackbarState.showTransientSnackbar(message) }
+        return true
+    }
+}
+
+private const val TARE_CONFIRMATION_TIMEOUT_MILLIS = 2_000L
+private const val TARE_ZERO_TOLERANCE_GRAMS = 0.2f
+
+private suspend fun SnackbarHostState.showTransientSnackbar(message: String) {
+    try {
+        withTimeout(2_000L) {
+            showSnackbar(message, duration = SnackbarDuration.Indefinite)
+        }
+    } catch (_: TimeoutCancellationException) {
+        currentSnackbarData?.dismiss()
     }
 }
 
@@ -386,7 +536,7 @@ private fun ExpandedDashboard(
                 )
             }
         }
-        SnackbarHost(snackbarState, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp))
+        SnackbarHost(snackbarState, Modifier.align(Alignment.Center).padding(horizontal = 16.dp))
     }
     if (detailsVisible) DashboardDetails(viewState, onEvent) { detailsVisible = false }
 }
@@ -513,7 +663,7 @@ private fun CompactDashboard(
                 }
             }
         }
-        SnackbarHost(snackbarState, Modifier.align(Alignment.BottomCenter))
+        SnackbarHost(snackbarState, Modifier.align(Alignment.Center))
     }
     if (detailsVisible) DashboardDetails(viewState, onEvent) { detailsVisible = false }
 }

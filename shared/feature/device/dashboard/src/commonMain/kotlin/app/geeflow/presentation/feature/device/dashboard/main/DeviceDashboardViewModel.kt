@@ -141,6 +141,7 @@ internal class DeviceDashboardViewModel(
 ) : BaseViewModel<DeviceDashboardViewState, DeviceDashboardViewModelEvent>(DeviceDashboardViewState()) {
 
     private var selectedProfileId: String? = null
+    private var grindDraftProfileKey: String? = null
     private var selectedProfileName: String? = null
     private var selectedProfileDescription: String? = null
     private var machine: Machine? = null
@@ -250,64 +251,78 @@ internal class DeviceDashboardViewModel(
         }
         is DeviceDashboardEvent.GrindDraftChanged -> modify { copy(grindDraft = event.value) }
         is DeviceDashboardEvent.GrindSettingChanged -> {
-            val value = event.value.trim().takeIf { it.isNotEmpty() }
-            modify { copy(brew = brew.copy(grindSetting = value)) }
-            viewState.value.brew.startedAt?.let { startedAt ->
-                saveBrewShotMetadata.updateGrindSetting(args.deviceId, startedAt, value)
-                if (viewState.value.brew.historyId == null) profileExecutionCoordinator.updateShotMetadata(
-                    deviceId = args.deviceId,
-                    startedAt = startedAt,
-                    doseGrams = viewState.value.brew.doseGrams,
-                    grindSetting = value,
-                    extractionStartMillis = viewState.value.brew.extractionStartMillis,
-                    extractionStartEstimated = viewState.value.brew.extractionStartEstimated,
-                )
+            if (event.historyId == null || event.historyId == viewState.value.brew.historyId) {
+                val value = event.value.trim().takeIf { it.isNotEmpty() }
+                modify { copy(brew = brew.copy(grindSetting = value)) }
+                viewState.value.brew.startedAt?.let { startedAt ->
+                    saveBrewShotMetadata.updateGrindSetting(args.deviceId, startedAt, value)
+                    if (viewState.value.brew.historyId == null) profileExecutionCoordinator.updateShotMetadata(
+                        deviceId = args.deviceId,
+                        startedAt = startedAt,
+                        doseGrams = viewState.value.brew.doseGrams,
+                        grindSetting = value,
+                        extractionStartMillis = viewState.value.brew.extractionStartMillis,
+                        extractionStartEstimated = viewState.value.brew.extractionStartEstimated,
+                    )
+                }
             }
+            Unit
         }
         is DeviceDashboardEvent.ExtractionPhaseStarted -> {
             modify { copy(brew = brew.copy(extractionStartMillis = event.elapsedMillis, extractionStartEstimated = false)) }
             persistShotMetadata(viewState.value.brew)
         }
-        is DeviceDashboardEvent.LiveRecipeSelected -> modify {
-            copy(
-                brew = (if (brew.historyId != null) Brew() else brew).copy(
-                    name = event.name,
-                    description = event.description,
-                    historyTarget = null,
-                    historyStopWeightGrams = null,
-                    phaseProgram = null,
-                    isLiveRecipe = true,
-                    extractionPhaseId = event.extractionPhaseId,
-                ),
-            )
+        is DeviceDashboardEvent.LiveRecipeSelected -> {
+            val profileChanged = grindDraftProfileKey != "live:${event.id}"
+            resetGrindDraftForProfile("live:${event.id}")
+            modify {
+                copy(
+                    brew = (if (brew.historyId != null || profileChanged) Brew() else brew).copy(
+                        name = event.name,
+                        description = event.description,
+                        historyTarget = null,
+                        historyStopWeightGrams = null,
+                        phaseProgram = null,
+                        isLiveRecipe = true,
+                        extractionPhaseId = event.extractionPhaseId,
+                    ),
+                )
+            }
         }
         is PermissionDialogResumed -> withBluetoothPermissions { modify { copy(dialog = null) } }
         is ProfileSelected -> onProfileSelected(event.id)
-        is HistoryBrewSelected -> modify {
-            copy(
-                brew = Brew(
-                    name = event.name,
-                    description = event.description,
-                    time = event.durationSeconds,
-                    data = event.data,
-                    scaleSamples = event.scaleSamples,
-                    historyTarget = event.targetData,
-                    historyStopWeightGrams = event.targetWeightGrams,
-                    phaseProgram = event.phaseProgram,
-                    phaseTransitions = event.phaseTransitions,
-                    recordedPhaseIds = event.recordedPhaseIds,
-                    historyId = event.id,
-                    startedAt = event.startedAt,
-                    endedAt = event.endedAt,
-                    doseGrams = event.doseGrams,
-                    recipeRatio = event.recipeRatio,
-                    recipeTargetGrams = event.recipeTargetGrams,
-                    grindSetting = event.grindSetting,
-                    extractionStartMillis = event.extractionStartMillis,
-                    extractionStartEstimated = event.extractionStartEstimated,
-                    finalWeightGrams = event.finalWeightGrams,
-                ),
-            )
+        is DeviceDashboardEvent.HistoryBrewDeleted -> modify {
+            if (brew.historyId == event.id) copy(brew = Brew()) else this
+        }
+        is HistoryBrewSelected -> {
+            grindDraftProfileKey = null
+            modify {
+                copy(
+                    grindDraft = "",
+                    brew = Brew(
+                        name = event.name,
+                        description = event.description,
+                        time = event.durationSeconds,
+                        data = event.data,
+                        scaleSamples = event.scaleSamples,
+                        historyTarget = event.targetData,
+                        historyStopWeightGrams = event.targetWeightGrams,
+                        phaseProgram = event.phaseProgram,
+                        phaseTransitions = event.phaseTransitions,
+                        recordedPhaseIds = event.recordedPhaseIds,
+                        historyId = event.id,
+                        startedAt = event.startedAt,
+                        endedAt = event.endedAt,
+                        doseGrams = event.doseGrams,
+                        recipeRatio = event.recipeRatio,
+                        recipeTargetGrams = event.recipeTargetGrams,
+                        grindSetting = event.grindSetting,
+                        extractionStartMillis = event.extractionStartMillis,
+                        extractionStartEstimated = event.extractionStartEstimated,
+                        finalWeightGrams = event.finalWeightGrams,
+                    ),
+                )
+            }
         }
 
         is Resumed -> connect()
@@ -344,8 +359,6 @@ internal class DeviceDashboardViewModel(
     }
 
     private fun startProfile(event: BrewClicked) = launchCatching(::onError) {
-        val targetWeightGrams = event.targetWeightGrams
-        val stopAtYield = event.stopAtYield
         selectedProfileId
             ?.toLongOrNull()
             ?.let { getBrewProfileUseCase(it) }
@@ -353,32 +366,18 @@ internal class DeviceDashboardViewModel(
                 var started = false
                 try {
                     modify { copy(brewButtonState = BrewButtonState.Syncing) }
-                    val recipeWeightTarget =
-                        (profile.finishCondition as? app.geeflow.data.brew.model.Condition.Weight)?.target
-                    val cutoffWeightTarget = targetWeightGrams?.let { requestedTarget ->
-                        recipeWeightTarget?.let { recipeTarget -> earlierWeightTarget(recipeTarget, requestedTarget) }
-                            ?: requestedTarget
-                    }
-                    val machineScaleAvailable = viewState.value.device.smartScaleConnected
-                    val shotProfile = when {
-                        recipeWeightTarget != null && cutoffWeightTarget != null && stopAtYield ->
-                            profile.copy(finishCondition = app.geeflow.data.brew.model.Condition.Weight(cutoffWeightTarget))
-                        recipeWeightTarget != null && !machineScaleAvailable && !stopAtYield ->
-                            profile.copy(finishCondition = null)
-                        else -> profile
-                    }
-                    pendingAppProfile = shotProfile
+                    pendingAppProfile = profile
                     pendingShotRecipe = listOf(event.recipeDoseGrams, event.recipeRatio, event.recipeTargetGrams)
                         .takeIf { values -> values.all { it != null && it.isFinite() && it > 0f } }
                         ?.let { PendingShotRecipe(it[0]!!, it[1]!!, it[2]!!, Clock.System.now()) }
                     val weightStopUnavailable = startProfileBrewing(
                         args.deviceId,
-                        shotProfile,
-                        stopAtWeightGrams = cutoffWeightTarget.takeIf { stopAtYield },
+                        profile,
+                        event.recipeTargetGrams,
                     )
                     started = true
                     if (weightStopUnavailable) {
-                        emitEvent(DeviceDashboardViewModelEvent.ShowSnackbar("Scale not ready: this brew will not stop at the selected weight."))
+                        emitEvent(DeviceDashboardViewModelEvent.ShowSnackbar("Scale not ready: this profile's weight stop is unavailable; it will use its programmed fallback."))
                     }
                 } finally {
                     if (!started) {
@@ -407,7 +406,15 @@ internal class DeviceDashboardViewModel(
         selectProfile(profile)
     }
 
+    private fun resetGrindDraftForProfile(key: String) {
+        if (grindDraftProfileKey != key) {
+            grindDraftProfileKey = key
+            modify { copy(grindDraft = "") }
+        }
+    }
+
     private suspend fun selectProfile(profile: BrewProfile) {
+        resetGrindDraftForProfile("profile:${profile.id}")
         selectedProfileId = profile.id.toString()
         selectedProfileName = profile.name
         selectedProfileDescription = profile.displayDescription()
@@ -454,6 +461,7 @@ internal class DeviceDashboardViewModel(
                     brewBoilerTemp = state.brewBoilerTemp?.roundDecimalsTo(1)?.toString(),
                     steamBoilerTemp = state.steamBoilerTemp?.roundDecimalsTo(1)?.toString(),
                     pressure = state.pressure?.roundDecimalsTo(1)?.toString(),
+                    weightGrams = state.weight,
                     connectionStatus = when (state.connectionStatus) {
                         ConnectionStatus.Disconnected -> Device.ConnectionStatus.Disconnected
                         ConnectionStatus.Connecting -> Device.ConnectionStatus.Connecting
@@ -625,6 +633,14 @@ internal class DeviceDashboardViewModel(
         val sample = packet.toBrewScaleSample(startedAt, previousScaleSample, smoothedFlow)
         if (sample.decoded) previousScaleSample = sample
         val sampleWeight = sample.weightGrams
+        // A tare or cup removal after the shot must not overwrite its recorded yield.
+        if (viewState.value.brew.endedAt != null && sample.decoded &&
+            sampleWeight != null && sampleWeight <= 0.2f &&
+            (activeScaleSamples.lastOrNull { it.decoded }?.weightGrams ?: 0f) > 2f) {
+            activeScaleBrewStart = null
+            activeScaleCaptureUntil = null
+            return
+        }
         activeScaleSamples += sample
         val recordedSamples = activeScaleSamples.toList()
         val currentBrew = viewState.value.brew

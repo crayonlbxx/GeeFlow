@@ -27,6 +27,7 @@ internal data class ProfileEditorViewState(
     val steps: List<Step> = emptyList(),
     val finishTarget: FinishTarget = FinishTarget(),
     val singleDoseSettings: SingleDoseSettings = SingleDoseSettings(),
+    val intendedRatio: Float = 2f,
     val targetData: Map<Float, ChartData> = emptyMap(),
     val pressureRange: ClosedFloatingPointRange<Float> = 0f..0f,
     val flowRange: ClosedFloatingPointRange<Float> = 0f..0f,
@@ -59,6 +60,7 @@ internal data class ProfileEditorViewState(
         val conditionOperator: ConditionOperator = ConditionOperator.Or,
         val experimental: Boolean = false,
         val adaptiveFlowProbe: AdaptiveFlowProbe? = null,
+        val startsExtraction: Boolean = false,
 
     )
 

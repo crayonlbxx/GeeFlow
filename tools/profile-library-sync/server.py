@@ -68,7 +68,7 @@ def validate_catalog(value: Any) -> None:
         body = record.get("profile")
         if not isinstance(body, dict):
             raise ValueError("Profile body must be an object")
-        fields(body,"name description autoLinkOpen singleDoseSettings program finishCondition","profile")
+        fields(body,"name description autoLinkOpen singleDoseSettings program finishCondition intendedRatio","profile")
         for key in ("name", "description", "autoLinkOpen", "singleDoseSettings", "program"):
             if key not in body:
                 raise ValueError(f"Profile body is missing {key}")
@@ -78,6 +78,8 @@ def validate_catalog(value: Any) -> None:
             raise ValueError("Profile description must be a string")
         if not isinstance(body["autoLinkOpen"], bool):
             raise ValueError("autoLinkOpen must be a boolean")
+        if "intendedRatio" in body and not number(body["intendedRatio"], 0.0001):
+            raise ValueError("intendedRatio must be a positive number")
         if not isinstance(body["singleDoseSettings"], dict) or not isinstance(body["program"], dict):
             raise ValueError("singleDoseSettings and program must be objects")
         dose = body['singleDoseSettings']

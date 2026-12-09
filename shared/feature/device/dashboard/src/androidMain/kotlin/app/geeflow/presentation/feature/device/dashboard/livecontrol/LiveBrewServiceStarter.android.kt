@@ -28,9 +28,33 @@ private object AndroidLiveRecipes {
     var store: LocalLiveRecipeStore? = null
     fun get(context: Context): LocalLiveRecipeStore = store ?: context.applicationContext.getSharedPreferences(
         "local_live_recipe_library_v01", Context.MODE_PRIVATE,
-    ).let { prefs -> LocalLiveRecipeStore({ prefs.getString("documents", null) }, { value ->
-        check(prefs.edit().putString("documents", value).commit()) { "Could not persist local recipes" }
-    }).also { store = it } }
+    ).let { prefs ->
+        LocalLiveRecipeStore(
+            read = { prefs.getString("documents", null) },
+            write = { value ->
+                check(prefs.edit().putString("documents", value).putBoolean("adaptive_feedback_seeded", true).commit()) {
+                    "Could not persist local recipes"
+                }
+            },
+            initialRecipe = AdaptiveFeedbackRecipe.document.takeUnless { prefs.getBoolean("adaptive_feedback_seeded", false) },
+            initialRecipes = buildList {
+                if (!prefs.getBoolean("tracking_tests_seeded_v1", false)) addAll(TrackingTestRecipes.legacyDocuments)
+                if (!prefs.getBoolean("tracking_tests_decentebar_seeded_v1", false)) addAll(TrackingTestRecipes.decentEbarDocuments)
+            },
+        ).also {
+            if (it.loadError == null) {
+                it.recipes.value.toList().forEach { saved ->
+                    TrackingTestRecipes.migratePriorTrackingProfile(saved)?.let(it::save)
+                }
+                val ids = it.recipes.value.map { recipe -> recipe.id }.toSet()
+                val editor = prefs.edit()
+                if (TrackingTestRecipes.legacyIds.all(ids::contains)) editor.putBoolean("tracking_tests_seeded_v1", true)
+                if (TrackingTestRecipes.decentEbarIds.all(ids::contains)) editor.putBoolean("tracking_tests_decentebar_seeded_v1", true)
+                editor.commit()
+            }
+            store = it
+        }
+    }
 }
 
 @Composable
@@ -40,13 +64,14 @@ actual fun rememberLiveBrewServiceStarter(): LiveBrewServiceStarter {
     return remember(context, notificationPermission) {
         object : LiveBrewServiceStarter {
             override val recipes = AndroidLiveRecipes.get(context)
-            override fun startRecipe(deviceId: Long, scaleId: String, recipe: LiveRecipeDocument): String? {
+            override fun startRecipe(deviceId: Long, scaleId: String?, recipe: LiveRecipeDocument, demoScale: Boolean): String? {
                 LiveRecipeCompiler.compile(recipe)
                 val directory = java.io.File(context.filesDir, "live-recipe-executions").apply { check(isDirectory || mkdirs()) }
                 val file = java.io.File.createTempFile("live-", ".json", directory)
                 try {
                     file.writeText(LiveRecipeJson.encode(recipe))
                     val result = launch(controlIntent(deviceId, scaleId, recipe.controlSettings())
+                        .putExtra(LiveBrewControlService.EXTRA_DEMO_SCALE, demoScale)
                         .putExtra(LiveBrewControlService.EXTRA_RECIPE_FILE, file.name))
                     if (result != null) file.delete()
                     return result
@@ -77,7 +102,7 @@ actual fun rememberLiveBrewServiceStarter(): LiveBrewServiceStarter {
                 return null
             }
 
-            private fun controlIntent(deviceId: Long, scaleId: String, settings: LiveControlSettings) = Intent(context, LiveBrewControlService::class.java)
+            private fun controlIntent(deviceId: Long, scaleId: String?, settings: LiveControlSettings) = Intent(context, LiveBrewControlService::class.java)
                     .putExtra(LiveBrewControlService.EXTRA_DEVICE_ID, deviceId)
                     .putExtra(LiveBrewControlService.EXTRA_SCALE_ID, scaleId)
                     .putExtra(LiveBrewControlService.EXTRA_BASE_PRESSURE, settings.basePressureBar)
@@ -96,7 +121,7 @@ actual fun rememberLiveBrewServiceStarter(): LiveBrewServiceStarter {
                 if (!prefs.contains(KEY_BASE)) return@let null
                 LiveControlSettings(
                     basePressureBar = prefs.getFloat(KEY_BASE, 3f),
-                    maximumPressureBar = prefs.getFloat(KEY_CEILING, 9f),
+                    maximumPressureBar = prefs.getFloat(KEY_CEILING, 12f).let { if (it == 9f) 12f else it },
                     slewBarPerSecond = prefs.getFloat(KEY_SLEW, 1f),
                     proportionalGainBarPerGramPerSecond = prefs.getFloat(KEY_KP, .5f),
                     integralGainBarPerGram = prefs.getFloat(KEY_KI, .1f),
@@ -104,7 +129,7 @@ actual fun rememberLiveBrewServiceStarter(): LiveBrewServiceStarter {
                         KEY_COMMAND_INTERVAL,
                         LiveControlSettings.DEFAULT_COMMAND_INTERVAL_MILLIS,
                     ),
-                    shotDeadlineMillis = prefs.getLong(KEY_DEADLINE, 40_000L),
+                    shotDeadlineMillis = prefs.getLong(KEY_DEADLINE, 86_400_000L).let { if (it == 40_000L) 86_400_000L else it },
                 )
             }
 

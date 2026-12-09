@@ -44,6 +44,7 @@ data class BrewPhase(
     val secondaryLimit: SecondaryLimit? = null,
     val temperatureC: Float? = null,
     val stabilityDurationMillis: Long = 0,
+    val startsExtraction: Boolean = false,
 
 )
 
@@ -136,7 +137,7 @@ fun BrewProgram.validate() {
     require(version in 1..2) { "Unsupported program version: $version" }
     val policy = when (this) { is BrewProgram.Phases -> execution; is BrewProgram.Recording -> execution }
     require(version == 2 || policy.maximumTotalDurationMillis == 40000L)
-    require(policy.maximumTotalDurationMillis in 1..40000) { "Live total deadline may not exceed 40 seconds" }
+    require(policy.maximumTotalDurationMillis in 1..86_400_000) { "Live total deadline must be between 1 ms and 24 hours" }
     when (this) {
         is BrewProgram.Recording -> {
             recording.playbackPoints()

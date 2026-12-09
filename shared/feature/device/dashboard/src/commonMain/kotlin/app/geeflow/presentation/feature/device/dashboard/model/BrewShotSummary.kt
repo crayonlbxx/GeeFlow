@@ -109,7 +109,7 @@ private fun profileExtractionStart(
     shotInProgress: Boolean,
 ): Double? {
     val phases = (program as? BrewProgram.Phases)?.phases ?: return null
-    val extractionIndex = phases.indexOfFirst { phase ->
+    val extractionIndex = phases.indexOfFirst { it.startsExtraction }.takeIf { it >= 0 } ?: phases.indexOfFirst { phase ->
         phase.name.trim().equals("Extraction", ignoreCase = true) ||
             phase.name.trim().equals("Extraction start", ignoreCase = true)
     }
@@ -130,7 +130,7 @@ private fun profileExtractionStart(
 
 private fun hasExtractionMarker(program: BrewProgram?): Boolean =
     ((program as? BrewProgram.Phases)?.phases).orEmpty().any { phase ->
-        phase.name.trim().equals("Extraction", ignoreCase = true) ||
+        phase.startsExtraction || phase.name.trim().equals("Extraction", ignoreCase = true) ||
             phase.name.trim().equals("Extraction start", ignoreCase = true)
     }
 

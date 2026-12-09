@@ -2,7 +2,6 @@ package app.geeflow.app.profilesync
 
 import co.touchlab.kermit.Logger
 import io.ktor.client.HttpClient
-import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
@@ -17,6 +16,9 @@ import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.koin.core.annotation.Single
 
 @Single
@@ -39,10 +41,11 @@ class ProfileLibraryApi {
             header(HttpHeaders.Accept, ContentType.Application.Json.toString())
         }
         if (response.status != HttpStatusCode.OK) {
+            val detail = response.bodyAsText().serverErrorDetail()
             log.w { "Catalog read returned HTTP ${response.status.value}" }
-            throw ProfileLibraryRequestException(response.status.value)
+            throw ProfileLibraryRequestException(response.status.value, detail)
         }
-        return response.body()
+        return json.decodeFromString(response.bodyAsText())
     }
 
     suspend fun replace(
@@ -57,14 +60,15 @@ class ProfileLibraryApi {
             setBody(catalog)
         }
         return when (response.status) {
-            HttpStatusCode.OK -> response.body()
+            HttpStatusCode.OK -> json.decodeFromString(response.bodyAsText())
             HttpStatusCode.Conflict -> {
                 val conflict = json.decodeFromString<ProfileLibraryConflict>(response.bodyAsText())
                 throw ProfileLibraryRevisionConflict(conflict.catalog)
             }
             else -> {
-                log.w { "Catalog write returned HTTP ${response.status.value}" }
-                throw ProfileLibraryRequestException(response.status.value)
+                val detail = response.bodyAsText().serverErrorDetail()
+                log.w { "Catalog write returned HTTP ${response.status.value}${detail?.let { ": $it" } ?: ""}" }
+                throw ProfileLibraryRequestException(response.status.value, detail)
             }
         }
     }
@@ -76,16 +80,28 @@ class ProfileLibraryApi {
     }
 }
 
+private fun String.serverErrorDetail(): String? = runCatching {
+    val body = Json.parseToJsonElement(this).jsonObject
+    val code = body["error"]?.jsonPrimitive?.contentOrNull
+    val message = body["message"]?.jsonPrimitive?.contentOrNull
+    listOfNotNull(code, message)
+        .joinToString(": ")
+        .replace(Regex("\\s+"), " ")
+        .take(240)
+        .takeIf(String::isNotBlank)
+}.getOrNull()
+
 @Serializable
 private data class ProfileLibraryConflict(
     val error: String,
     val catalog: ProfileLibraryCatalog,
 )
 
-class ProfileLibraryRequestException(val statusCode: Int) : IllegalStateException(
+class ProfileLibraryRequestException(val statusCode: Int, detail: String? = null) : IllegalStateException(
     when (statusCode) {
         401 -> "Profile library token was rejected"
         404 -> "Profile library service was not found"
+        400 -> "Profile library rejected the catalog (HTTP 400)${detail?.let { ": $it" } ?: ""}"
         else -> "Profile library request failed with HTTP $statusCode"
     },
 )

@@ -32,7 +32,11 @@ internal class WendougeeBrewingControl(private val owner: WendougeeController) :
         }
     }
 
-    override suspend fun startFreeVariableBrewing(mode: FreeHandControlMode) = brewOperationMutex.withLock {
+    override suspend fun startFreeVariableBrewing(mode: FreeHandControlMode) = startFreeVariableBrewing(mode, false)
+
+    override suspend fun startPressureBrewingAtZero() = startFreeVariableBrewing(FreeHandControlMode.Pressure, true)
+
+    private suspend fun startFreeVariableBrewing(mode: FreeHandControlMode, clearBeforeStart: Boolean) = brewOperationMutex.withLock {
         val isFlow = mode == FreeHandControlMode.Flow
         require(!isFlow || owner.profilingCapabilities.liveFlow != null) {
             "Flow control is not supported by this model"
@@ -48,6 +52,9 @@ internal class WendougeeBrewingControl(private val owner: WendougeeController) :
             }
             requireSession().modbus.writeSingleRegister(WendougeeRegisters.FREE_VAR_PREPARE, FREE_VAR_PREPARE_VALUE)
             requireSession().modbus.writeSingleRegister(WendougeeRegisters.FREE_VAR_MODE, if (isFlow) 1 else 0,)
+            if (clearBeforeStart) {
+                requireSession().modbus.writeMultipleRegisters(WendougeeRegisters.FREE_VAR_TARGET_BASE, listOf(0, 0))
+            }
             sendModbusPulse(COIL_FREE_VAR_BREW, "Free Variable Brew")
             requireSession().modbus.writeMultipleRegisters(WendougeeRegisters.FREE_VAR_TARGET_BASE, listOf(0, 0))
         }

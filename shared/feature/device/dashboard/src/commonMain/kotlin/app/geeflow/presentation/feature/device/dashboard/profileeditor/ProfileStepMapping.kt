@@ -49,4 +49,5 @@ internal fun Step.toPhase() = BrewPhase(
     exitConditions = exitConditions,
     conditionOperator = conditionOperator,
     adaptiveFlowProbe = adaptiveFlowProbe,
+    startsExtraction = startsExtraction,
 )

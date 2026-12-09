@@ -55,7 +55,7 @@ class ProfileProgramEngine(
     private val deadline: Long get() = when (val p = profile.program) {
         is BrewProgram.Phases -> p.execution.maximumTotalDurationMillis
         is BrewProgram.Recording -> p.execution.maximumTotalDurationMillis
-    }.coerceAtMost(40000)
+    }.let { if (it == 40_000L) Long.MAX_VALUE else it }
 
 
     data class Output(val target: PhaseControl? = null, val phaseId: String? = null, val finish: String? = null) {
@@ -69,7 +69,13 @@ class ProfileProgramEngine(
     fun tick(elapsedMillis: Long, telemetry: BrewTelemetry): Output {
         finished?.let { return Output(finish = it) }
         require(elapsedMillis >= lastEvaluation) { "Execution time must be monotonic" }
-        if (!simulation && elapsedMillis >= deadline) { finished = "profile_timeout"; return Output(finish = finished) }
+        // A configured weight goal only takes priority while a usable scale sample exists.
+        // Without scale telemetry, the recipe's own phase and time/volume finish must run.
+        val scaleWeightHasPriority = scaleWeightHasPriority(elapsedMillis, telemetry)
+        if (!simulation && !scaleWeightHasPriority && elapsedMillis >= deadline) {
+            finished = "profile_timeout"
+            return Output(finish = finished)
+        }
         samples += elapsedMillis to telemetry
         samples.removeAll { it.first < elapsedMillis - 10000 }
 
@@ -83,7 +89,7 @@ class ProfileProgramEngine(
             is Condition.Weight -> telemetry[BrewMetric.CupWeight]?.let { it >= condition.target } == true
             null -> false
         }
-        if (goal) { finished = "global_goal"; return Output(finish = finished) }
+        if (goal) { finished = "profile_finish"; return Output(finish = finished) }
         val output = when (val program = profile.program) {
             is BrewProgram.Recording -> recording(program, elapsedMillis)
             is BrewProgram.Phases -> phases(program.phases, elapsedMillis, telemetry)
@@ -97,7 +103,9 @@ class ProfileProgramEngine(
     private fun recording(program: BrewProgram.Recording, elapsed: Long): Output {
         val recording = program.recording
         val duration = recording.samples.last().elapsedMillis
-        if (elapsed >= maxOf(MINIMUM_RECORDING_TIMEOUT_MS, duration * 2)) return Output(finish = "recording_timeout")
+        if (profile.finishCondition !is Condition.Weight && elapsed >= maxOf(MINIMUM_RECORDING_TIMEOUT_MS, duration * 2)) {
+            return Output(finish = "recording_timeout")
+        }
         if (profile.finishCondition == null && elapsed >= duration) return Output(finish = "program_complete")
         val sample = recording.samples.lastOrNull { it.elapsedMillis <= elapsed } ?: recording.samples.first()
         val next = recording.samples.firstOrNull { it.elapsedMillis > elapsed }
@@ -116,6 +124,9 @@ class ProfileProgramEngine(
     }
 
     private fun phases(phases: List<BrewPhase>, elapsed: Long, telemetry: BrewTelemetry): Output {
+        val scaleHoldPhaseIndex = if (scaleWeightHasPriority(elapsed, telemetry)) {
+            phases.indexOfLast { it.control != PhaseControl.PumpPause }
+        } else -1
         while (index < phases.size) {
             val phase = phases[index]
             if (!entered) {
@@ -168,9 +179,11 @@ class ProfileProgramEngine(
                     }
                 }
             }
-            val conditionsMet = timeDeadlineMet || (rawConditionsMet && elapsed - requireNotNull(matchesSince) >= phase.stabilityDurationMillis)
+            val holdForScaleWeight = index == scaleHoldPhaseIndex
+            val conditionsMet = !holdForScaleWeight &&
+                (timeDeadlineMet || (rawConditionsMet && elapsed - requireNotNull(matchesSince) >= phase.stabilityDurationMillis))
             val reason = when {
-                phaseTime >= phase.maximumDurationMillis -> PhaseExitReason.MaximumDuration
+                phaseTime >= phase.maximumDurationMillis && !holdForScaleWeight -> PhaseExitReason.MaximumDuration
                 conditionsMet -> PhaseExitReason.ConditionMatched
                 else -> null
             }
@@ -228,6 +241,13 @@ class ProfileProgramEngine(
             return Output(limited, phase.id)
         }
         return Output(finish = "program_complete")
+    }
+
+    private fun scaleWeightHasPriority(elapsed: Long, telemetry: BrewTelemetry): Boolean {
+        if (!finishWeightHandledExternally && profile.finishCondition !is Condition.Weight) return false
+        val weight = telemetry[BrewMetric.CupWeight]?.takeIf { it.isFinite() && it >= 0f } ?: return false
+        val sampledAt = telemetry.sampledAtMillis[BrewMetric.CupWeight] ?: return true
+        return sampledAt <= elapsed && elapsed - sampledAt <= SCALE_WEIGHT_FRESH_MILLIS
     }
 
     private fun fresh(metric: BrewMetric, elapsed: Long, telemetry: BrewTelemetry, maximumAge: Long): Float {
@@ -293,3 +313,4 @@ class ProfileProgramEngine(
 
 private const val MINIMUM_RECORDING_TIMEOUT_MS = 30000L
 private const val MILLISECONDS_PER_SECOND = 1000f
+private const val SCALE_WEIGHT_FRESH_MILLIS = 1000L

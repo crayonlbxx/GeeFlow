@@ -25,9 +25,9 @@ data class LiveTestRecipe(val profile: BrewProfile, val targets: Map<String, Liv
         require(phases.all { it.id in targets })
         require(document != null || targets.values.all { target ->
             when (target) {
-                is LiveControlTarget.Pressure -> target.bar.isFinite() && target.bar in 0f..9f
+                is LiveControlTarget.Pressure -> target.bar.isFinite() && target.bar in 0f..12f
                 is LiveControlTarget.CupFlow -> target.gramsPerSecond.isFinite() && target.gramsPerSecond >= 0f &&
-                    target.basePressureBar.isFinite() && target.basePressureBar in 0f..9f
+                    target.basePressureBar.isFinite() && target.basePressureBar in 0f..12f
                 LiveControlTarget.Pause -> true
             }
         })
@@ -50,13 +50,19 @@ data class LiveTestRecipe(val profile: BrewProfile, val targets: Map<String, Liv
             val snapshot = LiveRecipeCompiler.compile(document).document
             val phases = snapshot.phases.map { phase -> BrewPhase(phase.id, phase.name, PhaseControl.Pressure(0f), phase.maximumDurationMillis) }
             return LiveTestRecipe(
-                BrewProfile(userId = 0, name = snapshot.name, description = "Local live recipe", finishCondition = Condition.Weight(snapshot.settings.yieldGrams), program = BrewProgram.Phases(phases)),
+                BrewProfile(
+                    userId = 0,
+                    name = snapshot.name,
+                    description = "Local live recipe",
+                    finishCondition = if (snapshot.settings.yieldStopEnabled) Condition.Weight(snapshot.settings.yieldGrams) else null,
+                    program = BrewProgram.Phases(phases),
+                ),
                 phases.associate { it.id to LiveControlTarget.Pressure(0f) }, snapshot,
             )
         }
         /** Simulation-only starting recipe. Its pressure and flow values are not physically tuned. */
         fun simulationDefaults(basePressureBar: Float = 3f): LiveTestRecipe {
-            require(basePressureBar in 0f..9f)
+            require(basePressureBar in 0f..12f)
             val phases = listOf(
                 BrewPhase("preinfusion", "Preinfusion", PhaseControl.Pressure(basePressureBar), 5_000L),
                 BrewPhase("cup-flow", "Cup flow", PhaseControl.Pressure(basePressureBar), 25_000L),
@@ -128,12 +134,12 @@ class LiveTestProgramEngine(private val recipe: LiveTestRecipe, private val sett
 
 data class LiveControlSettings(
     val basePressureBar: Float = 3f,
-    val maximumPressureBar: Float = 9f,
+    val maximumPressureBar: Float = 12f,
     val slewBarPerSecond: Float = 1f,
     val proportionalGainBarPerGramPerSecond: Float = .5f,
     val integralGainBarPerGram: Float = .1f,
     val commandIntervalMillis: Long = DEFAULT_COMMAND_INTERVAL_MILLIS,
-    val shotDeadlineMillis: Long = 40_000L,
+    val shotDeadlineMillis: Long = 86_400_000L,
 ) {
     init {
         require(basePressureBar in 0f..maximumPressureBar && maximumPressureBar <= 12f)
@@ -153,6 +159,7 @@ data class LiveControlSettings(
 class CupFlowEstimator(
     private val windowMillis: Long = 500L,
     private val minimumWindowMillis: Long = minOf(200L, windowMillis),
+    private val clampNegativeSlope: Boolean = false,
 ) {
     private val samples = ArrayDeque<Pair<Long, Float>>()
     private var previousWeight: Float? = null
@@ -179,8 +186,10 @@ class CupFlowEstimator(
         val yMean = ys.average()
         val denominator = xs.sumOf { (it - xMean) * (it - xMean) }
         if (denominator <= 0.0) return null
-        return (xs.indices.sumOf { (xs[it] - xMean) * (ys[it] - yMean) } / denominator)
-            .toFloat().takeIf { it.isFinite() && it >= 0f }
+        val slope = (xs.indices.sumOf { (xs[it] - xMean) * (ys[it] - yMean) } / denominator).toFloat()
+        if (!slope.isFinite()) return null
+        // Once the cup is flowing, ordinary negative scale jitter represents zero output.
+        return if (clampNegativeSlope) slope.coerceAtLeast(0f) else slope.takeIf { it >= 0f }
     }
 
     fun reset() { samples.clear(); previousWeight = null }
@@ -273,7 +282,7 @@ fun scaleLossFallback(
     lastPressureBar: Float,
     nowMillis: Long,
     shotDeadlineMillis: Long,
-    maximumPressureBar: Float = 9f,
+    maximumPressureBar: Float = 12f,
 ): ScaleFallback = ScaleFallback(
     minOf(3f, max(0f, lastPressureBar), maximumPressureBar),
     minOf(nowMillis + 5_000L, shotDeadlineMillis),

@@ -11,7 +11,7 @@ export class RecipeEvaluator {
   resolve(source,phase,t,data){let v;switch(source.kind){case'Constant':v=source.value;break;case'MeasurementAtEntry':v=this.fresh(source.metric,t,data);break;case'CapturedValue':v=this.captured[source.capture];break;case'PreviousGoal':if(metricOf(this.previousGoal||{})===metricOf(phase.control))v=targetValue(this.previousGoal);break;case'PreviousApplied':if(metricOf(this.applied||{})===metricOf(phase.control))v=targetValue(this.applied);break;}if(!Number.isFinite(v)||v<0||v>12)throw new Error('Missing or out-of-range target source');return v;}
   tick(t,data){
     if(this.finished)return{finish:this.finished};if(t<this.lastTime)throw new Error('Execution time must be monotonic');
-    const p=this.profile.program;if(!this.simulation&&t>=Math.min(40000,p.execution?.maximumTotalDurationMillis??40000))return this.finish('profile_timeout');
+    const p=this.profile.program;if(!this.simulation&&(p.execution?.maximumTotalDurationMillis??40000)!==40000&&t>=p.execution.maximumTotalDurationMillis)return this.finish('profile_timeout');
     this.history.push({t,data:structuredClone(data)});this.history=this.history.filter(x=>t-x.t<=10000);
     if(p.version===2&&this.profile.finishCondition?.type==='weight')this.fresh('CupWeight',t,data);
     const goal=this.profile.finishCondition;const m=goal?.type==='weight'?'CupWeight':'PumpedVolume';if(goal&&data.values[m]>=goal.target)return this.finish('global_goal');

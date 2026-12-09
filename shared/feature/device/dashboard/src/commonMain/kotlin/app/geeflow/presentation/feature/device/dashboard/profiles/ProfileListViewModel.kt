@@ -18,6 +18,7 @@ import app.geeflow.data.device.model.requiredMetrics
 import app.geeflow.domain.brew.usecase.BindProfileUseCase
 import app.geeflow.domain.brew.usecase.DeleteProfileUseCase
 import app.geeflow.domain.brew.usecase.DuplicateProfileUseCase
+import app.geeflow.domain.brew.usecase.DeleteBrewHistoryUseCase
 import app.geeflow.domain.brew.usecase.GetBrewHistoryDataUseCase
 import app.geeflow.domain.brew.usecase.GetBrewHistoryScaleSamplesUseCase
 import app.geeflow.domain.brew.usecase.GetBrewHistoryUseCase
@@ -51,6 +52,7 @@ import app.geeflow.presentation.feature.device.dashboard.profiles.ProfileListVie
 import co.touchlab.kermit.Logger
 import geeflow.shared.feature.device.dashboard.generated.resources.Res
 import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_description
+import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_duration
 import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_freehand
 import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_manual
 import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_profile
@@ -79,6 +81,7 @@ internal class ProfileListViewModel(
     private val duplicateProfileUseCase: DuplicateProfileUseCase,
     private val updateBrewProfilesPositionsUseCase: UpdateBrewProfilesPositionsUseCase,
     private val getBrewHistoryUseCase: GetBrewHistoryUseCase,
+    private val deleteBrewHistory: DeleteBrewHistoryUseCase,
     private val getBrewHistoryDataUseCase: GetBrewHistoryDataUseCase,
     private val getBrewHistoryScaleSamplesUseCase: GetBrewHistoryScaleSamplesUseCase,
     private val getFavoriteProfiles: GetFavoriteProfilesUseCase,
@@ -102,7 +105,13 @@ internal class ProfileListViewModel(
         launch {
             getFavoriteProfiles().collect { favorites ->
                 favoriteProfileIds = favorites
-                modify { copy(profiles = profiles.map { it.copy(favorite = it.id in favorites) }) }
+                modify {
+                    copy(
+                        profiles = profiles
+                            .map { it.copy(favorite = it.id in favorites) }
+                            .favoritesFirst(),
+                    )
+                }
             }
         }
         launch {
@@ -134,6 +143,7 @@ internal class ProfileListViewModel(
         is ProfileListEvent.ProfilePreviewSelected -> setSelectedProfileId(event.id, navigateToBrewPage = false)
         is HistoryClicked -> toggleHistory()
         is HistoryBrewSelected -> showHistoryBrew(event.id)
+        is ProfileListEvent.DeleteHistoryBrew -> deleteHistoryBrew(event.id)
         is ProfileListEvent.HistoryGrindSettingChanged -> historyGrindSettingChanged(event)
         is LoadMoreHistory -> loadMoreHistory()
         is SearchQueryChanged -> searchQueryChanged(event.query)
@@ -202,6 +212,10 @@ internal class ProfileListViewModel(
                 temperatureC = point.brewBoilerTempC,
             )
         }
+        val scaleSamples = getBrewHistoryScaleSamplesUseCase(entry.id)
+        val recordedWeight = entry.executionTrace?.finalScaleWeightGrams?.takeIf { it.isFinite() && it > 0.2f }
+            ?: scaleSamples.lastOrNull { it.decoded && (it.weightGrams ?: 0f) > 0.2f }?.weightGrams
+        val historyWeight = recoverHistoryWeight(entry.finalWeightGrams, recordedWeight)
         emitEvent(
             ShowHistoryBrew(
                 name = entry.displayName(),
@@ -210,7 +224,7 @@ internal class ProfileListViewModel(
                 phaseProgram = entry.profileProgram ?: entry.executionTrace?.profile?.program ?: entry.profileSteps.toProgram(),
                 phaseTransitions = entry.executionTrace?.transitions.orEmpty(),
                 data = data,
-                scaleSamples = getBrewHistoryScaleSamplesUseCase(entry.id),
+                scaleSamples = scaleSamples,
                 targetData = entry.executionTrace?.toTargetData()
                     ?: entry.profileRecording?.toTargetData()
                     ?: entry.profileSteps.toTargetData(),
@@ -224,7 +238,7 @@ internal class ProfileListViewModel(
                 grindSetting = entry.grindSetting,
                 extractionStartMillis = entry.extractionStartMillis,
                 extractionStartEstimated = entry.extractionStartEstimated,
-                finalWeightGrams = entry.finalWeightGrams,
+                finalWeightGrams = historyWeight,
                 recipeRatio = entry.recipeRatio,
                 recipeTargetGrams = entry.recipeTargetGrams,
                 recordedPhaseIds = entry.executionTrace?.targets.orEmpty().mapNotNull { it.phaseId }.toSet(),
@@ -232,17 +246,31 @@ internal class ProfileListViewModel(
         )
     }
 
+    private fun deleteHistoryBrew(id: String) = launchCatching(::onError) {
+        val entry = historyEntries.firstOrNull { it.id.toString() == id } ?: return@launchCatching
+        deleteBrewHistory(entry.id)
+        emitEvent(ProfileListViewModelEvent.HistoryBrewDeleted(entry.id))
+        reloadHistory()
+    }
+
     private fun historyGrindSettingChanged(event: ProfileListEvent.HistoryGrindSettingChanged) {
         val entryId = event.id.toLongOrNull() ?: return
         historyEntries = historyEntries.map { entry ->
             if (entry.id == entryId) entry.copy(grindSetting = event.grindSetting) else entry
+        }
+        modify {
+            copy(history = history.map { brew ->
+                if (brew.id == event.id) brew.copy(grindSetting = event.grindSetting) else brew
+            })
         }
     }
 
     private suspend fun BrewHistoryEntry.toHistoryBrew() = ProfileListViewState.HistoryBrew(
         id = id.toString(),
         name = displayName(),
-        description = getString(Res.string.brew_history_description, startedAt.formatted(), durationSeconds),
+        description = getString(Res.string.brew_history_duration, durationSeconds),
+        dateTime = startedAt.formatted(),
+        grindSetting = grindSetting,
     )
 
     private suspend fun BrewHistoryEntry.displayName(): String = profileName ?: getString(
@@ -259,9 +287,10 @@ internal class ProfileListViewModel(
 
         val profile = profiles.removeAt(from)
         profiles.add(to, profile)
-        modify { copy(profiles = profiles) }
+        val orderedProfiles = profiles.favoritesFirst()
+        modify { copy(profiles = orderedProfiles) }
 
-        val reorderedDomainProfiles = profiles
+        val reorderedDomainProfiles = orderedProfiles
             .mapNotNull { profile -> currentDomainProfiles.find { it.id.toString() == profile.id } }
             .mapIndexed { index, brewProfile -> brewProfile.copy(position = index) }
 
@@ -304,7 +333,9 @@ internal class ProfileListViewModel(
                     else -> 2
                 }
             }.thenBy { it.position }.thenBy { it.name.lowercase() },
-        )
+        ).map { it to (it.id.toString() in favoriteProfileIds) }
+            .sortedByDescending { it.second }
+            .map { it.first }
         currentDomainProfiles = orderedProfiles
         if (orderedProfiles.isEmpty()) return
         val selectedProfileId = viewState.value.profiles.find { it.selected }?.id ?: orderedProfiles.first().id.toString()
@@ -340,6 +371,7 @@ internal class ProfileListViewModel(
         targetData = profile.toTargetData(),
         controlKind = profile.program.controlKind(),
         favorite = profile.id.toString() in favoriteProfileIds,
+        intendedRatio = profile.intendedRatio,
     )
 
     private companion object {
@@ -347,6 +379,10 @@ internal class ProfileListViewModel(
         private const val SEARCH_DEBOUNCE_MS = 300L
     }
 }
+
+private fun List<ProfileListViewState.Profile>.favoritesFirst(): List<ProfileListViewState.Profile> =
+    sortedByDescending { it.favorite }
+        .mapIndexed { index, profile -> profile.copy(number = (index + 1).toString()) }
 
 private val HistoryDateTimeFormat = LocalDateTime.Format {
     year()
@@ -362,3 +398,6 @@ private val HistoryDateTimeFormat = LocalDateTime.Format {
 
 private fun Instant.formatted(): String =
     HistoryDateTimeFormat.format(toLocalDateTime(TimeZone.currentSystemDefault()))
+
+internal fun recoverHistoryWeight(metadata: Float?, recorded: Float?): Float? =
+    if ((metadata == null || metadata == 0f) && recorded != null && recorded > 0.2f) recorded else metadata

@@ -7,7 +7,7 @@ export function validateExtensions(program) {
   const allowed = ['type','version','phases','execution','recipe','recording','originalRecording','replayPolicy'];
   if (Object.keys(program).some(k => !allowed.includes(k))) errors.push('Unknown execution fields are unsupported.');
   const deadline = program.execution?.maximumTotalDurationMillis ?? 40000;
-  if (!Number.isSafeInteger(deadline) || deadline < 1 || deadline > 40000) errors.push('Live total deadline must be at most 40 seconds.');
+  if (!Number.isSafeInteger(deadline) || deadline < 1 || deadline > 86400000) errors.push('Live total deadline must be at most 24 hours.');
   if (!v2 && deadline !== 40000) errors.push('A custom deadline requires program v2.');
   if (!v2 && (program.recipe || program.originalRecording || program.replayPolicy && program.replayPolicy !== 'Legacy')) errors.push('Recipe extensions require program v2.');
   if (program.replayPolicy && !['Legacy','Hold','Linear'].includes(program.replayPolicy)) errors.push('Unsupported replay policy.');

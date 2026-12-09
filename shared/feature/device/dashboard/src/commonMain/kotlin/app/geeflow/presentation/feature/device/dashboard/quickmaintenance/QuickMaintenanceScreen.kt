@@ -7,11 +7,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Arrangement.spacedBy
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -101,6 +103,7 @@ private fun QuickMaintenanceContent(
     isExpanded: Boolean = isWidthExpanded(),
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
 ) {
+    Box(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .background(MaterialTheme.colorScheme.background, MaterialTheme.shapes.large)
@@ -171,7 +174,8 @@ private fun QuickMaintenanceContent(
         }
         VerticalSpacer(32.dp)
         Buttons(viewState, isExpanded, onEvent)
-        SnackbarHost(snackbar)
+    }
+        SnackbarHost(snackbar, Modifier.align(Alignment.Center))
     }
 }
 

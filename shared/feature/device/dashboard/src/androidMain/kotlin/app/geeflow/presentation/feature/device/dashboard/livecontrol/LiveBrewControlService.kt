@@ -60,7 +60,7 @@ class LiveBrewControlService : Service() {
             it.id == intent?.getStringExtra(EXTRA_COMMAND_PROBE_SEQUENCE)
         } ?: LiveModeProbeSequence.FlowPressureFlowPressure
         activeProbePath = commandProbePath
-        if (deviceId <= 0 || !commandProbe && scaleId.isNullOrBlank()) {
+        if (intent == null || deviceId <= 0) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -72,11 +72,22 @@ class LiveBrewControlService : Service() {
             val snapshot = java.io.File(java.io.File(filesDir, "live-recipe-executions"), name)
             try { LiveRecipeJson.decode(snapshot.readText()) } finally { snapshot.delete() }
         }
+        val demoScale = intent.getBooleanExtra(EXTRA_DEMO_SCALE, false)
+        val scaleInput = when {
+            demoScale -> LiveRecipeScaleInput.Demo
+            !scaleId.isNullOrBlank() -> LiveRecipeScaleInput.Bookoo
+            else -> LiveRecipeScaleInput.None
+        }
+        if (!commandProbe && scaleInput != LiveRecipeScaleInput.Bookoo && recipeDocument?.requiresScaleFeedback != false) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val settings = recipeDocument?.controlSettings() ?: settingsFrom(intent)
         createNotificationChannel()
         val initialNotification = notification(
             if (commandProbe) "Starting ${commandProbePath.label}: ${commandProbeSequence.label}"
-            else "Checking scale before machine start",
+            else if (scaleInput == LiveRecipeScaleInput.Bookoo) "Checking scale before machine start"
+            else "Preparing app feedback loop",
         )
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, initialNotification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
@@ -92,16 +103,18 @@ class LiveBrewControlService : Service() {
                 if (commandProbe) {
                     coordinator().startCommandEncodingProbe(deviceId, commandProbePath, commandProbeSequence, serviceScope)
                 } else {
-                    val scale = scaleConnection()
-                    val selectedScaleId = requireNotNull(scaleId)
-                    if (!scale.state.value.connected || scale.state.value.device?.id != selectedScaleId) {
-                        scale.connect(selectedScaleId, serviceScope)
-                        scaleConnectedByService = true
-                    }
-                    withTimeout(5.seconds) {
-                        scale.state.first {
-                            it.connected && it.device?.id == selectedScaleId &&
-                                it.reading?.monotonicMark?.elapsedNow()?.inWholeMilliseconds?.let { age -> age in 0..1000 } == true
+                    if (scaleInput == LiveRecipeScaleInput.Bookoo) {
+                        val scale = scaleConnection()
+                        val selectedScaleId = requireNotNull(scaleId)
+                        if (!scale.state.value.connected || scale.state.value.device?.id != selectedScaleId) {
+                            scale.connect(selectedScaleId, serviceScope)
+                            scaleConnectedByService = true
+                        }
+                        withTimeout(5.seconds) {
+                            scale.state.first {
+                                it.connected && it.device?.id == selectedScaleId &&
+                                    it.reading?.monotonicMark?.elapsedNow()?.inWholeMilliseconds?.let { age -> age in 0..1000 } == true
+                            }
                         }
                     }
                     coordinator().startLive(
@@ -109,6 +122,7 @@ class LiveBrewControlService : Service() {
                         recipeDocument?.let(LiveTestRecipe::fromDocument) ?: LiveTestRecipe.simulationDefaults(settings.basePressureBar),
                         settings,
                         serviceScope,
+                        scaleInput,
                     )
                 }
                 coordinator().state.first { it.deviceId == deviceId && !it.active && !it.stopPending }
@@ -136,6 +150,7 @@ class LiveBrewControlService : Service() {
     private fun observeCoordinator() {
         if (observerJob?.isActive == true) return
         observerJob = serviceScope.launch {
+            var lastStatus: String? = null
             coordinator().state.collect { state ->
                 if (state.deviceId == deviceId) {
                     val status = when {
@@ -144,7 +159,10 @@ class LiveBrewControlService : Service() {
                         state.active -> "Live pressure control running. Tap Stop to end the shot."
                         else -> state.message ?: "Preparing live test"
                     }
-                    updateNotification(status)
+                    if (status != lastStatus) {
+                        lastStatus = status
+                        updateNotification(status)
+                    }
                 }
             }
         }
@@ -206,12 +224,12 @@ class LiveBrewControlService : Service() {
 
     private fun settingsFrom(intent: Intent) = LiveControlSettings(
         basePressureBar = intent.getFloatExtra(EXTRA_BASE_PRESSURE, 3f),
-        maximumPressureBar = intent.getFloatExtra(EXTRA_PRESSURE_CEILING, 9f),
+        maximumPressureBar = intent.getFloatExtra(EXTRA_PRESSURE_CEILING, 12f),
         slewBarPerSecond = intent.getFloatExtra(EXTRA_SLEW, 1f),
         proportionalGainBarPerGramPerSecond = intent.getFloatExtra(EXTRA_KP, .5f),
         integralGainBarPerGram = intent.getFloatExtra(EXTRA_KI, .1f),
         commandIntervalMillis = intent.getLongExtra(EXTRA_COMMAND_INTERVAL, LiveControlSettings.DEFAULT_COMMAND_INTERVAL_MILLIS),
-        shotDeadlineMillis = intent.getLongExtra(EXTRA_DEADLINE, 40_000L),
+        shotDeadlineMillis = intent.getLongExtra(EXTRA_DEADLINE, 86_400_000L),
     )
 
     private fun coordinator() = GlobalContext.get().get<LiveBrewTestCoordinator>()
@@ -231,6 +249,7 @@ class LiveBrewControlService : Service() {
         private const val CHANNEL_ID = "live_brew_control"
         private const val NOTIFICATION_ID = 4702
         private const val WAKELOCK_GRACE_MILLIS = 6_000L
+        const val EXTRA_DEMO_SCALE = "demo_scale"
         const val EXTRA_RECIPE_FILE = "live_test.recipe_snapshot_file"
         const val EXTRA_COMMAND_PROBE = "live_test.command_encoding_probe"
         const val EXTRA_COMMAND_PROBE_PATH = "live_test.command_encoding_probe_path"

@@ -20,10 +20,10 @@ test('Adaptive explicit handoff retains source frame and limits',async()=>{
  const a=simulateProfile(record.profile,syntheticScenario({flow:1.3})),b=simulateProfile(record.profile,syntheticScenario({flow:2.2}));assert.notEqual(a.captures.at(-1)?.value,b.captures.at(-1)?.value);assert.ok(a.trace.at(-1).finish);
 });
 test('deadline, delayed acknowledgements and stale data are inspectable stops',()=>{
- const profile=cases[2].profile;const p=structuredClone(profile);p.program.phases[0].secondaryLimit=null;p.program.phases[0].maximumDurationMillis=60000;
+ const profile=cases[2].profile;const p=structuredClone(profile);p.program.phases[0].secondaryLimit=null;p.program.phases[0].maximumDurationMillis=60000;p.program.execution={maximumTotalDurationMillis:35000};
  const result=simulateProfile(p,syntheticScenario());assert.equal(result.trace.at(-1).finish,'profile_timeout');
  const stale=simulateProfile(p,syntheticScenario({staleAfterMillis:1000}));assert.equal(stale.trace.at(-1).finish,'telemetry_timeout');
- assert.ok(validateExtensions({...p.program,version:1}).length===0);
+ assert.ok(validateExtensions({...p.program,version:1,execution:{maximumTotalDurationMillis:40000}}).length===0);
 });
 test('delayed quantized acknowledgements determine the next ramp start; missing acknowledgements stop',()=>{
  const c=cases[0],scenario={samples:c.samples,durationMillis:2000,stepMillis:100};

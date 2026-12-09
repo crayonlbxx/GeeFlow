@@ -11,7 +11,7 @@ import app.geeflow.domain.device.recipe.LocalLiveRecipeStore
 interface LiveBrewServiceStarter {
     val recipes: LocalLiveRecipeStore
     fun start(deviceId: Long, scaleId: String, settings: LiveControlSettings): String?
-    fun startRecipe(deviceId: Long, scaleId: String, recipe: LiveRecipeDocument): String?
+    fun startRecipe(deviceId: Long, scaleId: String?, recipe: LiveRecipeDocument, demoScale: Boolean = false): String?
     fun startCommandEncodingProbe(
         deviceId: Long,
         path: LiveModeProbePath = LiveModeProbePath.EncodingMatrix,

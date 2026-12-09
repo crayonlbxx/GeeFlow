@@ -45,7 +45,7 @@ object LiveRecipeImport {
         val weight = (profile.finishCondition as? Condition.Weight)?.target ?: 36f
         val mappings = if (profile.finishCondition is Condition.Weight) emptyList() else listOf("The source has no cup-weight finish. Select a cup yield for live scale control; the original finish is retained as an exit where supported.")
         val volume = (profile.finishCondition as? Condition.Volume)?.target
-        val ceiling = maxOf(9f, phases.filter { it.control == RecipeControl.Pressure }.maxOfOrNull { it.target.value } ?: 0f)
+        val ceiling = maxOf(12f, phases.filter { it.control == RecipeControl.Pressure }.maxOfOrNull { it.target.value } ?: 0f)
         return LiveRecipeDocument(id = id, name = profile.name, phases = phases, settings = RecipeShotSettings(targetWeightGrams = weight, maximumVolumeMl = volume, pressureCeilingBar = ceiling),
             sourceIdentity = "geeflow:${profile.id}", originalSourceJson = Json.encodeToString(profile), mappings = mappings, unsupportedFeatures = unsupported)
     }
@@ -75,7 +75,7 @@ object LiveRecipeImport {
         if (root["version"]?.jsonPrimitive?.content != "2") unsupported += "Only Decent JSON version 2 is supported"
         val knownRoot = setOf("title", "author", "notes", "beverage_type", "steps", "tank_temperature", "target_weight", "target_volume", "target_volume_count_start", "legacy_profile_type", "type", "lang", "hidden", "reference_file", "changes_since_last_espresso", "version")
         root.keys.filterNot { it in knownRoot }.forEach { unsupported += "Unsupported source field $it" }
-        if ((root.optionalNumber("target_volume") ?: 0f) > 0) mappings += "Global stopping uses the selected cup yield and deadline; source global volume settings are retained as reference. Per-phase volume exits remain active."
+        if ((root.optionalNumber("target_volume") ?: 0f) > 0) mappings += "The source target volume is imported as this profile's pumped-volume stop. The profile yield, deadline, and per-phase exits remain independently configured."
         val steps = root.getValue("steps").jsonArray
         require(steps.isNotEmpty() && steps.size <= 512) { "Recipe must have 1–512 steps" }
         val known = setOf("name", "temperature", "sensor", "pump", "transition", "pressure", "flow", "seconds", "volume", "weight", "exit", "limiter")
@@ -138,7 +138,7 @@ object LiveRecipeImport {
     }
 
     private fun metric(control: RecipeControl) = when (control) {
-        RecipeControl.MachineFlow -> RecipeMetric.MachineFlow
+        RecipeControl.MachineFlow, RecipeControl.FeedbackFlow -> RecipeMetric.MachineFlow
         RecipeControl.CupFlow -> RecipeMetric.CupFlow
         else -> RecipeMetric.Pressure
     }

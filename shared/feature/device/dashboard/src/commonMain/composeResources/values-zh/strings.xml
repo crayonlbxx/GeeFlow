@@ -14,7 +14,7 @@
     <!-- Device Dashboard -->
     <string name="device_dashboard_clean">清洗设置</string>
     <string name="device_dashboard_alarm">警报</string>
-    <string name="device_dashboard_connected_devices">已连接的互联设备</string>
+    <string name="device_dashboard_connected_devices">已连接设备</string>
     <string name="device_dashboard_connected">已连接</string>
     <string name="device_dashboard_profile_label">萃取方案</string>
     <string name="device_dashboard_disconnected">未连接</string>
@@ -25,9 +25,9 @@
 
     <string name="device_water_alarm_error">水位过低，请给水箱加水。</string>
 
-    <string name="device_dashboard_edit_profile">编辑萃取方案</string>
+    <string name="device_dashboard_edit_profile">编辑方案</string>
 
-    <string name="device_dashboard_toggle_steam_boiler">切换蒸汽锅炉开关</string>
+    <string name="device_dashboard_toggle_steam_boiler">蒸汽锅炉开关</string>
     <string name="device_dashboard_steam_boiler_on">蒸汽锅炉已开启</string>
     <string name="device_dashboard_steam_boiler_off">蒸汽锅炉已关闭</string>
 
@@ -49,8 +49,8 @@
     <string name="profile_sync_close">关闭</string>
 
     <!-- Brew History -->
-    <string name="brew_history_empty">尚无萃取记录</string>
-    <string name="brew_history_manual">手动萃取</string>
+    <string name="brew_history_empty">无记录</string>
+    <string name="brew_history_manual">M快捷键</string>
     <string name="brew_history_freehand">自由控制萃取</string>
     <string name="brew_history_profile">方案萃取</string>
     <string name="brew_history_description">%1$s • %2$d 秒</string>
@@ -60,11 +60,11 @@
     <string name="dashboard_recipe_library">萃取方案库</string>
     <string name="dashboard_pinned_recipes">收藏方案</string>
     <string name="dashboard_use_profile">使用方案</string>
-    <string name="dashboard_pinned_empty">在方案库中点亮星标，常用方案会显示在这里。</string>
-    <string name="dashboard_dose">咖啡粉重量</string>
+    <string name="dashboard_pinned_empty">收藏方案置顶</string>
+    <string name="dashboard_dose">粉重</string>
     <string name="dashboard_grind">研磨刻度</string>
     <string name="dashboard_shot_date">当前萃取</string>
-    <string name="dashboard_decent_shot_history">Decent 萃取历史</string>
+    <string name="dashboard_decent_shot_history">萃取历史</string>
     <string name="dashboard_shot_dose">粉量 %1$s g</string>
     <string name="dashboard_shot_dose_missing">粉量 —</string>
     <string name="dashboard_shot_preinfusion">预浸</string>
@@ -78,16 +78,21 @@
     <string name="dashboard_shot_pressure">压力 bar</string>
     <string name="dashboard_shot_estimated_split">估算</string>
     <string name="dashboard_shot_estimated_volume">≈ 根据泵流量积分估算水量</string>
-    <string name="dashboard_shot_older">较早的萃取</string>
-    <string name="dashboard_shot_newer">较新的萃取</string>
+    <string name="dashboard_shot_older">往前一个</string>
+    <string name="dashboard_shot_newer">往后一个</string>
     <string name="dashboard_ratio">粉水比</string>
+    <string name="profile_editor_intended_ratio">预期粉水比（1:x）</string>
     <string name="dashboard_target_output">目标出杯量</string>
-    <string name="dashboard_machine_weight_target">停机目标 · %1$s g</string>
+    <string name="dashboard_machine_weight_target">方案停止目标 · %1$s g</string>
+    <string name="dashboard_scale_tared">咖啡茶已归零</string>
+    <string name="dashboard_scale_zero_not_confirmed">咖啡秤未确认归零，将按已设置的停止条件继续</string>
+    <string name="dashboard_scale_tare_failed">咖啡茶归零失败，将按已设置的停止条件继续</string>
+    <string name="dashboard_stopping_for_weight">即将达到方案的重量停止目标</string>
     <string name="dashboard_output_reference_only">出杯量仅供参考，此方案仍使用原有停机条件。</string>
-    <string name="dashboard_connect_scale">连接电子秤</string>
+    <string name="dashboard_connect_scale">连接咖啡秤</string>
     <string name="dashboard_connecting_scale">正在连接咖啡秤…</string>
     <string name="dashboard_scale_connected">咖啡秤已连接</string>
-    <string name="dashboard_live_recipe_review">冲煮前请确认方案转换信息。</string>
+    <string name="dashboard_live_recipe_review">冲煮前请确认方案信息</string>
 
     <!-- Free Control Screen -->
     <string name="free_control_screen_title">自由控制方案</string>
@@ -224,7 +229,7 @@
     <string name="device_dashboard_pressure_chart">压力 (bar)</string>
     <string name="profile_list_favorites">收藏</string>
     <string name="profile_list_filter_recorded">录制</string>
-    <string name="device_dashboard_connect_scale">连接电子秤</string>
+    <string name="device_dashboard_connect_scale">连接咖啡秤</string>
     <string name="device_dashboard_ready">就绪</string>
     <string name="profile_list_all">全部</string>
     <string name="profile_list_filter_other">其他</string>
@@ -236,18 +241,18 @@
     <string name="dashboard_chart_mode_combined">合并</string>
     <string name="dashboard_chart_mode_separate">分开</string>
     <string name="profile_list_history">历史记录</string>
-    <string name="device_dashboard_cup_flow_chart">杯中流量 (g/s)</string>
+    <string name="device_dashboard_cup_flow_chart">出杯流量 (g/s)</string>
     <string name="device_dashboard_last_shot">上次萃取</string>
     <string name="profile_list_new_profile">新建方案</string>
     <string name="profile_list_filter_mixed">混合</string>
     <string name="device_dashboard_water_flow_chart">水流量 (ml/s)</string>
     <string name="device_dashboard_bookoo_reported_flow">BOOKOO 流量</string>
     <string name="device_dashboard_scale_derived_flow">BOOKOO 称重推算</string>
-    <string name="device_dashboard_scale_smoothed_flow">称重推算流速</string>
+    <string name="device_dashboard_scale_smoothed_flow">推算流速</string>
     <string name="device_dashboard_bookoo_weight">BOOKOO 重量</string>
     <string name="device_dashboard_output">出杯量</string>
     <string name="device_dashboard_volume_relative_chart">出杯量（相对）</string>
-    <string name="device_dashboard_weight_relative_chart">杯中重量（相对）</string>
+    <string name="device_dashboard_weight_relative_chart">出杯量（相对）</string>
     <string name="device_dashboard_start_brew">开始萃取</string>
     <string name="profile_list_target_volume">目标 %1$s ml</string>
     <string name="profile_list_selected">已选择</string>
@@ -256,7 +261,6 @@
     <string name="device_dashboard_phase_reached">已到达阶段</string>
     <string name="device_dashboard_phase_planned">计划阶段</string>
     <string name="device_dashboard_flow_range">流量范围</string>
-    <string name="device_dashboard_flow_range_exceeded">超出范围：%1$s 大于 %2$d ml/s</string>
     <string name="device_dashboard_target_flow">目标流量：%1$s ml/s</string>
     <string name="device_dashboard_hide_details">收起详情</string>
     <string name="profile_list_filter_flow">流量</string>
@@ -274,10 +278,10 @@
     <string name="dashboard_done">完成</string>
     <string name="dashboard_no_scale_found">未找到 BOOKOO 电子秤</string>
     <string name="dashboard_scale_not_connected">未连接</string>
-    <string name="dashboard_app_scale">应用电子秤</string>
+    <string name="dashboard_app_scale">咖啡秤</string>
     <string name="dashboard_connect_app_scale">连接</string>
     <string name="dashboard_disconnect_app_scale">断开</string>
-    <string name="dashboard_weight_stop_unavailable">未连接应用电子秤，配方将按程序运行。</string>
+    <string name="dashboard_weight_stop_unavailable">方案的重量停止条件需要咖啡秤；将按方案设定的回退程序运行</string>
     <string name="dashboard_scan">扫描</string>
     <string name="dashboard_decrease">减少%1$s</string>
     <string name="dashboard_increase">增加%1$s</string>
@@ -286,10 +290,26 @@
     <string name="dashboard_disconnect_machine">断开咖啡机</string>
     <string name="dashboard_import_recipe">新建或导入实时方案</string>
     <string name="dashboard_recipe_actions">方案操作</string>
-    <string name="dashboard_ready_recipe">可萃取</string>
+    <string name="dashboard_adaptive_experimental">实验性方案</string>
+    <string name="dashboard_adaptive_scale_disconnected">咖啡秤未连接</string>
+    <string name="dashboard_adaptive_scale_without_weight">本次萃取没有称重停机，将在达到方案的时间上限或已设置的泵水量上限时停止。是否继续？</string>
+    <string name="dashboard_adaptive_scale_proceed">不使用咖啡秤</string>
+    <string name="dashboard_adaptive_scale_cancel">取消</string>
+    <string name="dashboard_adaptive_scale_disconnected_stop">咖啡秤已断开，正在停止萃取。</string>
+    <string name="dashboard_adaptive_scale_stale_stop">咖啡秤停止发送读数，正在停止萃取。</string>
+    <string name="dashboard_adaptive_scale_invalid_stop">咖啡秤读数已失效，正在停止萃取。</string>
+    <string name="dashboard_demo_grind">模拟研磨</string>
+    <string name="dashboard_demo_grind_coarse">过粗</string>
+    <string name="dashboard_demo_grind_right">合适</string>
+    <string name="dashboard_demo_grind_fine">过细</string>
+    <string name="dashboard_adaptive_demo_scale">模拟咖啡秤</string>
+    <string name="dashboard_adaptive_limits_scaled">实验性方案 · 达到出杯量、泵水 %1$s mL 或 %2$s 小时时停止</string>
+    <string name="dashboard_adaptive_limits_pump">实验性方案 · 仅用机器流量 · 泵水达 %1$s mL 或 %2$s 小时时停止</string>
+    <string name="dashboard_live_stop_pending">正在停止 · 等待咖啡机确认</string>
+    <string name="dashboard_ready_recipe">准备好</string>
     <string name="dashboard_edit_recipe">编辑方案</string>
     <string name="dashboard_machine_error">机器故障</string>
-    <string name="dashboard_scale_required">需要电子秤</string>
+    <string name="dashboard_scale_required">需要咖啡秤</string>
     <string name="dashboard_phase_details">方案详情 · %1$d 个阶段</string>
     <string name="dashboard_profile_settings">个人设置</string>
 
@@ -305,8 +325,6 @@
     <string name="profile_list_target_none">无目标</string>
     <string name="profile_sync_ready">尚未同步</string>
     <string name="dashboard_parameters">方案参数</string>
-    <string name="dashboard_history_save_grind">保存研磨刻度</string>
-    <string name="dashboard_history_last_sample">温度、流量和压力：该阶段最后读数</string>
     <string name="dashboard_phase_dynamic">自适应目标</string>
     <string name="dashboard_phase_max">最长 %1$s 秒</string>
     <string name="dashboard_phase_until">直到 %1$s · %2$s</string>
@@ -317,15 +335,20 @@
     <string name="dashboard_phase_pressure_boiler">锅炉压力</string>
     <string name="dashboard_phase_water_flow">水流量</string>
     <string name="dashboard_phase_cup_flow">出杯流量</string>
-    <string name="dashboard_phase_weight">出杯重量</string>
+    <string name="dashboard_phase_weight">出杯量</string>
     <string name="dashboard_phase_volume">水量</string>
     <string name="dashboard_phase_time">时间</string>
     <string name="dashboard_source_details">来源详情</string>
     <string name="dashboard_flow_title">流量</string>
-    <string name="dashboard_history_grind_saved">研磨刻度已保存</string>
     <string name="dashboard_history_index">记录 %1$d</string>
     <string name="dashboard_phase_and">且</string>
     <string name="dashboard_phase_or">或</string>
     <string name="dashboard_phase_min">最短 %1$s 秒</string>
     <string name="dashboard_phase_stable">测量值稳定 %1$s 秒</string>
+    <string name="brew_history_duration">%1$d 秒</string>
+    <string name="brew_history_delete">删除萃取记录</string>
+    <string name="brew_history_delete_confirm">删除此记录及其数据？</string>
+    <string name="brew_history_cancel">取消</string>
+    <string name="brew_history_delete_action">删除</string>
+    <string name="dashboard_tracking_test_limits">实验性测试 · 按此方案的分段时间运行 · 无共享的出杯重量或泵水量截止 · 仍采用方案内的压力上限、压力斜率和实测压力停止值</string>
 </resources>

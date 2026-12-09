@@ -82,14 +82,21 @@ internal fun LegacyLiveRecipeEditorScreen(route: LiveRecipeEditorRoute, navigato
             RText("Recipe name", document.name) { document = document.copy(name = it) }
             val settings = document.settings
             RFloat("Dose (g)", settings.doseGrams) { document = document.copy(settings = settings.copy(doseGrams = it)) }
-            RChoice("Yield mode", settings.useRatio, listOf(false, true), { if (it) "Dose × ratio" else "Manual yield" }) { document = document.copy(settings = settings.copy(useRatio = it)) }
-            if (settings.useRatio) RFloat("Brew ratio", settings.ratio) { document = document.copy(settings = settings.copy(ratio = it)) }
-            else RFloat("Target cup weight (g)", settings.targetWeightGrams) { document = document.copy(settings = settings.copy(targetWeightGrams = it)) }
-            ROptionalFloat("Global pumped-volume limit (mL)", settings.maximumVolumeMl) { document = document.copy(settings = settings.copy(maximumVolumeMl = it)) }
-            Text("Stop yield: ${settings.yieldGrams} g. Changing yield does not rescale phases.")
+            Row {
+                Checkbox(settings.yieldStopEnabled, { enabled -> document = document.copy(settings = settings.copy(yieldStopEnabled = enabled)) })
+                Text("Stop this profile at its yield")
+            }
+            if (settings.yieldStopEnabled) {
+                RChoice("Yield mode", settings.useRatio, listOf(false, true), { if (it) "Dose × ratio" else "Manual yield" }) { document = document.copy(settings = settings.copy(useRatio = it)) }
+                if (settings.useRatio) RFloat("Brew ratio", settings.ratio) { document = document.copy(settings = settings.copy(ratio = it)) }
+                else RFloat("Target cup weight (g)", settings.targetWeightGrams) { document = document.copy(settings = settings.copy(targetWeightGrams = it)) }
+                Text("Changing yield does not rescale phases.")
+            } else Text("This profile has no yield cutoff; its phase durations and exits control when it ends.")
+            ROptionalFloat("Profile pumped-volume stop (mL)", settings.maximumVolumeMl) { document = document.copy(settings = settings.copy(maximumVolumeMl = it)) }
             RText("Constant boiler temperature (whole °C; blank keeps current)", settings.temperatureC?.toString().orEmpty()) { document = document.copy(settings = settings.copy(temperatureC = if (it.isBlank()) null else it.toIntOrNull() ?: -1)) }
-            RLong("Overall deadline (ms)", settings.deadlineMillis) { document = document.copy(settings = settings.copy(deadlineMillis = it)) }
+            RLong("Profile deadline (ms)", settings.deadlineMillis) { document = document.copy(settings = settings.copy(deadlineMillis = it)) }
             RFloat("Pressure ceiling (bar)", settings.pressureCeilingBar) { document = document.copy(settings = settings.copy(pressureCeilingBar = it)) }
+            ROptionalFloat("Measured-pressure stop (bar)", settings.measuredPressureStopBar) { document = document.copy(settings = settings.copy(measuredPressureStopBar = it)) }
             RFloat("Pressure slew (bar/s)", settings.pressureSlewBarPerSecond) { document = document.copy(settings = settings.copy(pressureSlewBarPerSecond = it)) }
             RFloat("Flow-controller base pressure (bar)", settings.basePressureBar) { document = document.copy(settings = settings.copy(basePressureBar = it)) }
             RChoice("Write interval (ms)", settings.commandIntervalMillis, listOf(100L, 250L, 500L)) { document = document.copy(settings = settings.copy(commandIntervalMillis = it)) }
@@ -121,7 +128,7 @@ internal fun LegacyLiveRecipeEditorScreen(route: LiveRecipeEditorRoute, navigato
                     }) { Text("Move down") }
                     TextButton(onClick = { document = document.copy(phases = document.phases.filterIndexed { index, _ -> index != selected }); selected = 0 }) { Text("Remove phase") }
                 }
-                if (phase.control == RecipeControl.MachineFlow) {
+                if (phase.control in setOf(RecipeControl.MachineFlow, RecipeControl.FeedbackFlow)) {
                     RText("Explicit cup-flow end target (g/s)", cupTarget) { cupTarget = it }
                     OutlinedButton(onClick = {
                         runCatching { LiveRecipeImport.cupFlowCopy(document, phase.id, requireNotNull(cupTarget.toFloatOrNull()), newLiveRecipeId()) }
@@ -162,8 +169,8 @@ private fun RecipePhaseEditor(phase: RecipePhase, change: (RecipePhase) -> Unit)
     ROptionalFloat("Phase pressure limit (bar)", phase.pressureLimitBar) { change(phase.copy(pressureLimitBar = it)) }
     ROptionalFloat("Phase machine-flow limit (mL/s)", phase.machineFlowLimitMlPerSecond) { change(phase.copy(machineFlowLimitMlPerSecond = it)) }
     phase.sourceTemperatureC?.let { Text("Source stage temperature: $it°C; execution uses recipe constant.") }
-    if (phase.control == RecipeControl.MachineFlow) {
-        Row { Checkbox(phase.flowProbe != null, { enabled -> change(phase.copy(flowProbe = if (enabled) RecipeFlowProbe(1_000, 8f) else null)) }); Text("Probe and hold machine flow below a pressure ceiling") }
+    if (phase.control in setOf(RecipeControl.MachineFlow, RecipeControl.FeedbackFlow)) {
+        Row { Checkbox(phase.flowProbe != null, { enabled -> change(phase.copy(flowProbe = if (enabled) RecipeFlowProbe(1_000, 8f) else null)) }); Text("Learn flow below a pressure ceiling") }
         phase.flowProbe?.let { probe ->
             RLong("Probe sampling duration (ms)", probe.samplingMillis) { change(phase.copy(flowProbe = probe.copy(samplingMillis = it))) }
             RFloat("Probe pressure ceiling (bar)", probe.pressureCeilingBar) { change(phase.copy(flowProbe = probe.copy(pressureCeilingBar = it))) }

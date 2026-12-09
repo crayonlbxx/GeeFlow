@@ -51,7 +51,7 @@ internal fun AutoFlushHost() {
     countdown?.let {
         AutoFlushDialog(countdown = it, onCancel = coordinator::cancel)
     }
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         SnackbarHost(
             hostState = snackbarState,
             modifier = Modifier.windowInsetsPadding(GeeFlowInsets.bottom).padding(16.dp),

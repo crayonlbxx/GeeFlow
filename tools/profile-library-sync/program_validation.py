@@ -46,7 +46,7 @@ def validate_program(program):
     check(integer(version,1,2),'Unsupported program version')
     policy=program.get('execution',{})
     fields(policy,'maximumTotalDurationMillis','execution policy')
-    check(integer(policy.get('maximumTotalDurationMillis',40000),1,40000),'Live deadline must be at most 40 seconds')
+    check(integer(policy.get('maximumTotalDurationMillis',40000),1,86400000),'Live deadline must be at most 24 hours')
     check(version==2 or policy.get('maximumTotalDurationMillis',40000)==40000,'Custom deadline requires v2')
     if program.get('type')=='recording':
         check('phases' not in program and 'recipe' not in program,'Invalid recording program fields')
@@ -60,7 +60,7 @@ def validate_program(program):
     phases=program.get('phases');check(isinstance(phases,list) and phases,'Program needs a phase')
     ids=set();available=set()
     for phase in phases:
-        fields(phase,'id name control maximumDurationMillis minimumDurationMillis ramp exitConditions conditionOperator adaptiveFlowProbe targetSource entryCaptures exitCaptures secondaryLimit temperatureC stabilityDurationMillis','phase')
+        fields(phase,'id name control maximumDurationMillis minimumDurationMillis ramp exitConditions conditionOperator adaptiveFlowProbe targetSource entryCaptures exitCaptures secondaryLimit temperatureC stabilityDurationMillis startsExtraction','phase')
         ident=phase.get('id');check(isinstance(ident,str) and ident and ident not in ids,'Phase IDs must be unique');ids.add(ident)
         maximum=phase.get('maximumDurationMillis');minimum=phase.get('minimumDurationMillis',0)
         check(integer(maximum,1) and integer(minimum,0,maximum),'Invalid phase duration')
@@ -73,6 +73,7 @@ def validate_program(program):
         check(mode!='pump_pause' or ramp.get('style','Instant')=='Instant','Pause cannot ramp')
         check(phase.get('conditionOperator','Or') in {'Or','And'},'Invalid condition operator')
         check(isinstance(phase.get('name',''),str),'Phase name must be text')
+        check(isinstance(phase.get('startsExtraction',False),bool),'Extraction marker must be boolean')
         check(isinstance(phase.get('exitConditions',[]),list),'Exit conditions must be a list')
         for condition in phase.get('exitConditions',[]):
             fields(condition,'metric comparison threshold scope','condition')

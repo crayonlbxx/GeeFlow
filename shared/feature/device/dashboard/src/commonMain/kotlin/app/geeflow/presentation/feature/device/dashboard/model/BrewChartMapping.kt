@@ -10,7 +10,7 @@ import app.geeflow.presentation.feature.device.dashboard.profiles.ProfileListVie
 
 internal fun DeviceDashboardViewState.chartModel(profiles: ProfileListViewState): BrewChartModel {
     val selected = profiles.profiles.find { it.selected }
-    val history = brew.historyTarget != null
+    val history = brew.historyId != null || brew.historyTarget != null
     val program = if (history) brew.phaseProgram else selected?.program
     return BrewChartModel(
         measurements = brew.data,
@@ -21,7 +21,7 @@ internal fun DeviceDashboardViewState.chartModel(profiles: ProfileListViewState)
         } else {
             program.chartBoundaries(brew.phaseTransitions)
         },
-        liveTimeline = device.isBrewing,
+        liveTimeline = device.isBrewing && !history,
         fitToMeasurements = history || hasElapsedChartMeasurements(brew.data.keys),
         shotEndSeconds = brew.shotDurationSeconds,
     )

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -27,12 +28,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.geeflow.data.device.BookooScaleConnection
 import app.geeflow.data.device.DeviceControllerProvider
 import app.geeflow.data.device.LiveTargetDiagnosticWriter
+import app.geeflow.data.device.model.DeviceState
 import app.geeflow.data.brew.model.PressureLocation
 import app.geeflow.domain.device.LiveBrewTestCoordinator
 import app.geeflow.domain.device.LiveControlSettings
@@ -41,6 +45,7 @@ import app.geeflow.domain.device.LiveModeProbeSequence
 import app.geeflow.domain.device.LiveModeSwitchProbeScript
 import app.geeflow.domain.device.LiveTestMode
 import app.geeflow.domain.device.LiveTestRecipe
+import app.geeflow.domain.device.LiveTestStartRequirements
 import app.geeflow.domain.device.recipe.*
 import app.geeflow.navigation.NavEvent
 import app.geeflow.navigation.Navigator
@@ -76,6 +81,19 @@ internal fun LiveBrewTestScreen(deviceId: Long, navigator: Navigator, recipeId: 
             )
         }
     }
+    val isDecentEbarTrackingTest = recipeId != null && recipeId in TrackingTestRecipes.decentEbarIds
+    var selectedMachineFlowController by remember(recipeId) {
+        mutableStateOf(MachineFlowController.DecentEbarResistanceFeedForward)
+    }
+    var testRunNotes by remember(recipeId) { mutableStateOf("") }
+    val activeDocument = remember(document, selectedMachineFlowController, testRunNotes, isDecentEbarTrackingTest) {
+        document?.let {
+            if (isDecentEbarTrackingTest) it.copy(
+                machineFlowController = selectedMachineFlowController,
+                testRunNotes = testRunNotes.trim().takeIf(String::isNotEmpty),
+            ) else it
+        }
+    }
     val compatibility = document?.let { LiveRecipeCompiler.issues(it, controller.profilingCapabilities) }.orEmpty()
     val commandProbeSupported = controller.brewing is LiveTargetDiagnosticWriter &&
         controller.profilingCapabilities.liveFlow != null && controller.profilingCapabilities.liveModeSwitch
@@ -83,6 +101,21 @@ internal fun LiveBrewTestScreen(deviceId: Long, navigator: Navigator, recipeId: 
         controller.profilingCapabilities.liveFlow != null &&
         controller.profiles.assessNativeProfile(LiveModeSwitchProbeScript.nativeProfile(probeSequence)).isEmpty()
     val scaleProbeReady = scaleState.connected && scaleState.reading != null
+    val liveControlStartBlocker = if (mode == LiveTestMode.LiveControl) {
+        val now = kotlin.time.Clock.System.now()
+        liveTestStartBlocker(
+            connectionStatus = machine.connectionStatus,
+            brewStatus = machine.brewStatus,
+            pressureBar = machine.pressure,
+            machineFlowMlPerSecond = machine.flowRate,
+            machineTelemetryAgeMillis = machine.telemetryTime?.let { (now - it).inWholeMilliseconds },
+            scaleConnected = scaleState.connected,
+            scaleWeightGrams = scaleState.reading?.frame?.weightGrams,
+            scaleSampleAgeMillis = scaleState.reading?.monotonicMark?.elapsedNow()?.inWholeMilliseconds,
+        )
+    } else {
+        null
+    }
     val scope = rememberCoroutineScope()
     var disconnectControlPath by remember { mutableStateOf("native_profile") }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -172,6 +205,20 @@ internal fun LiveBrewTestScreen(deviceId: Long, navigator: Navigator, recipeId: 
                     ModeOption("Live control", "Starts a pressure-only test with a foreground Stop notification", mode == LiveTestMode.LiveControl) {
                         mode = LiveTestMode.LiveControl
                     }
+                    if (mode == LiveTestMode.LiveControl) {
+                        Text(
+                            "Before each live run, empty the cup, place it on BOOKOO, and tare it. Start requires a fresh reading within ±" +
+                                LiveTestStartRequirements.START_WEIGHT_TOLERANCE_GRAMS + " g.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        liveControlStartBlocker?.let {
+                            Text(
+                                it,
+                                modifier = Modifier.testTag("live-control-start-blocker"),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
                     if (commandProbeSupported) {
                         ModeOption("Command encoding probe", "One short shot testing pressure/flow writes and mode changes", mode == LiveTestMode.CommandEncodingProbe) {
                             mode = LiveTestMode.CommandEncodingProbe
@@ -236,7 +283,12 @@ internal fun LiveBrewTestScreen(deviceId: Long, navigator: Navigator, recipeId: 
                     }
                     if (document == null) Text("Test recipe: 3 bar preinfusion, 1.5 g/s cup-flow target, 36 g final weight.")
                     else {
-                        Text("${document.name}: ${document.phases.size} phases, ${document.settings.yieldGrams} g yield, ${document.settings.deadlineMillis / 1_000f} s deadline")
+                        val profileStops = buildList {
+                            if (document.settings.yieldStopEnabled) add("${document.settings.yieldGrams} g yield")
+                            document.settings.maximumVolumeMl?.let { add("$it mL pumped volume") }
+                            document.settings.measuredPressureStopBar?.let { add("$it bar measured pressure") }
+                        }.joinToString(", ").ifEmpty { "profile phase schedule only" }
+                        Text("${document.name}: ${document.phases.size} phases; stops: $profileStops; profile deadline ${document.settings.deadlineMillis / 1_000f} s")
                         Text("Constant boiler temperature: ${document.settings.temperatureC?.toString() ?: "current"}°C")
                         if (source != null) {
                             OutlinedTextField(temperatureOverride, { temperatureOverride = it }, label = { Text("LITA temperature override (whole °C)") })
@@ -249,6 +301,68 @@ internal fun LiveBrewTestScreen(deviceId: Long, navigator: Navigator, recipeId: 
                         compatibility.forEach { Text(it, color = MaterialTheme.colorScheme.error) }
                         TextButton(onClick = { navigator.navigate(NavEvent.To(LiveRecipeEditorRoute(deviceId, document.id))) }) { Text("Edit recipe") }
                     }
+                }
+            }
+
+            if (isDecentEbarTrackingTest) Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("DecentEbar flow controller", style = MaterialTheme.typography.titleMedium)
+                    Text("Both laws control pump pressure from BOOKOO-reported cup flow in g/s, matching DecentEbar's native feedback signal. At Start, GeeFlow enables scale flow smoothing, tares, and starts the BOOKOO timer. LITA inlet flow and weight-derived flow remain separate evidence.")
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .testTag("decentebar-controller-feed-forward")
+                            .selectable(
+                                selected = selectedMachineFlowController == MachineFlowController.DecentEbarResistanceFeedForward,
+                                enabled = !run.active && !run.stopPending,
+                                onClick = { selectedMachineFlowController = MachineFlowController.DecentEbarResistanceFeedForward },
+                                role = Role.RadioButton,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = selectedMachineFlowController == MachineFlowController.DecentEbarResistanceFeedForward,
+                            onClick = null,
+                        )
+                        Column {
+                            Text("Resistance feed-forward (default)")
+                            Text("Learns pressure/flow resistance and recovers from overspeed.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .testTag("decentebar-controller-incremental-p")
+                            .selectable(
+                                selected = selectedMachineFlowController == MachineFlowController.DecentEbarIncrementalP,
+                                enabled = !run.active && !run.stopPending,
+                                onClick = { selectedMachineFlowController = MachineFlowController.DecentEbarIncrementalP },
+                                role = Role.RadioButton,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = selectedMachineFlowController == MachineFlowController.DecentEbarIncrementalP,
+                            onClick = null,
+                        )
+                        Column {
+                            Text("Incremental-P")
+                            Text("Steps pressure by flow error and damps corrections when flow is recovering.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = testRunNotes,
+                        onValueChange = { testRunNotes = it },
+                        enabled = !run.active && !run.stopPending,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Shot and setup notes") },
+                        supportingText = { Text("Coffee, dose, grind, basket, puck prep, temperature, and anything unusual") },
+                        minLines = 2,
+                        maxLines = 4,
+                    )
+                    Text("The resistance feed-forward law updates every 700 ms. Weight and pumped-volume cutoffs are disabled for these timed tests; profile-specific pressure ceiling, slew and measured-pressure stop remain active. Starting parameters still require an attended physical evaluation.", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Required Notice: Copyright 2026 akiskev <akiskev@gmail.com>. If you use, copy, modify, or share this software, mention akiskev and keep this notice with the software. License: https://polyformproject.org/licenses/noncommercial/1.0.0",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
 
@@ -287,6 +401,9 @@ internal fun LiveBrewTestScreen(deviceId: Long, navigator: Navigator, recipeId: 
                         Text("Weight: ${sample.weightGrams?.let { "$it g" } ?: "unavailable"}")
                         Text("Derived cup flow: ${sample.derivedCupFlowGramsPerSecond?.let { "$it g/s" } ?: "waiting for 3 scale samples"}")
                         Text("BOOKOO flow: ${sample.reportedCupFlowGramsPerSecond?.let { "$it g/s" } ?: "unavailable"}")
+                        sample.controlFlowValue?.let { value ->
+                            Text("Controller input: $value ${sample.controlFlowUnit.orEmpty()} (${sample.controlFlowSource ?: "unknown source"})")
+                        }
                         Text("Target pressure: ${sample.targetPressureBar?.let { "$it bar" } ?: "none"}")
                         Text("Machine sample age: ${sample.machineSampleAgeMillis?.let { "$it ms" } ?: "unavailable"}")
                         Text("Scale sample age: ${sample.scaleSampleAgeMillis?.let { "$it ms" } ?: "unavailable"}")
@@ -334,7 +451,7 @@ internal fun LiveBrewTestScreen(deviceId: Long, navigator: Navigator, recipeId: 
                 } else if (run.active || run.stopPending) {
                     Button(onClick = { scope.launch { coordinator.stop(deviceId) } }) { Text("Stop") }
                 } else {
-                    Button(enabled = mode == LiveTestMode.MachineDisconnectSimulation ||
+                    Button(enabled = (mode == LiveTestMode.MachineDisconnectSimulation ||
                         mode == LiveTestMode.CommandEncodingProbe && when (probePath) {
                             LiveModeProbePath.EncodingMatrix -> commandProbeSupported
                             LiveModeProbePath.LiveModeRegister -> commandProbeSupported && scaleProbeReady
@@ -342,7 +459,7 @@ internal fun LiveBrewTestScreen(deviceId: Long, navigator: Navigator, recipeId: 
                         } ||
                         (recipeId == null || document != null) &&
                         (mode == LiveTestMode.PassiveCapture || document == null || LiveRecipeCompiler.issues(document).isEmpty()) &&
-                        (mode != LiveTestMode.LiveControl || compatibility.isEmpty()), onClick = {
+                        (mode != LiveTestMode.LiveControl || compatibility.isEmpty())) && liveControlStartBlocker == null, onClick = {
                         errorText = null
                         val parsed = if (mode == LiveTestMode.CommandEncodingProbe) LiveControlSettings() else document?.controlSettings() ?: parseSettings(
                             baseText, ceilingText, slewText, kpText, kiText, commandIntervalMillis, deadlineText,
@@ -364,13 +481,13 @@ internal fun LiveBrewTestScreen(deviceId: Long, navigator: Navigator, recipeId: 
                                     } else if (mode == LiveTestMode.LiveControl) {
                                         val scaleId = scaleState.device?.id
                                             ?: error("Connect the scale before starting live control.")
-                                        val startupError = if (document != null) starter.startRecipe(deviceId, scaleId, document) else starter.start(deviceId, scaleId, parsed)
+                                        val startupError = if (activeDocument != null) starter.startRecipe(deviceId, scaleId, activeDocument) else starter.start(deviceId, scaleId, parsed)
                                         startupError?.let { error(it) }
                                     } else {
                                         coordinator.startMonitoring(
                                             deviceId,
                                             mode,
-                                            document?.let(LiveTestRecipe::fromDocument) ?: LiveTestRecipe.simulationDefaults(parsed.basePressureBar),
+                                            activeDocument?.let(LiveTestRecipe::fromDocument) ?: LiveTestRecipe.simulationDefaults(parsed.basePressureBar),
                                             parsed,
                                         )
                                     }

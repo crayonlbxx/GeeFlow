@@ -24,9 +24,9 @@ import app.geeflow.data.device.model.DeviceState
 import app.geeflow.data.device.model.SmartScale
 import app.geeflow.data.user.UserRepository
 import app.geeflow.data.user.model.User
-import app.geeflow.domain.device.AppWeightCutoff
+import app.geeflow.domain.device.ProfileWeightStop
 import app.geeflow.domain.device.ProfileExecutionCoordinator
-import app.geeflow.domain.device.WeightCutoffSource
+import app.geeflow.domain.device.WeightStopSource
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -37,6 +37,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class StartProfileBrewingUseCaseTest {
@@ -147,33 +148,31 @@ class StartProfileBrewingUseCaseTest {
     }
 
     @Test
-    fun `yield cutoff uses a fresh tared directly connected BOOKOO when machine scale is not ready`() = runTest {
+    fun `selected yield does not stop a profile that has no weight finish`() = runTest {
         val profile = volumeProfile()
         val reading = BookooScaleReading(BookooScaleFrame(1_000, 0f, 0f, 100), Clock.System.now(), "")
         every { scale.state } returns MutableStateFlow(BookooScaleState(connected = true, reading = reading))
         val useCase = StartProfileBrewingUseCase(provider, users, coordinator, scale)
 
-        useCase(9, profile, stopAtWeightGrams = 30f)
+        val weightStopUnavailable = useCase(9, profile)
 
-        val cutoff = slot<AppWeightCutoff>()
-        coVerify(exactly = 1) { coordinator.start(9, profile.copy(userId = 7), capture(cutoff)) }
-        assertEquals(30f, cutoff.captured.targetGrams)
-        assertEquals(WeightCutoffSource.Bookoo, cutoff.captured.source)
+        coVerify(exactly = 1) { coordinator.start(9, profile.copy(userId = 7), null) }
+        assertFalse(weightStopUnavailable)
     }
 
     @Test
-    fun `BOOKOO cutoff can replace a recipe weight finish without a machine scale`() = runTest {
+    fun `BOOKOO supplies feedback for the profile's own weight finish`() = runTest {
         val reading = BookooScaleReading(BookooScaleFrame(1_000, 0f, 0f, 100), Clock.System.now(), "")
         every { scale.state } returns MutableStateFlow(BookooScaleState(connected = true, reading = reading))
-        val weightProfile = volumeProfile().copy(finishCondition = Condition.Weight(60f))
+        val weightProfile = weightProfile(60f)
         val useCase = StartProfileBrewingUseCase(provider, users, coordinator, scale)
 
-        useCase(9, weightProfile, stopAtWeightGrams = 30f)
+        useCase(9, weightProfile)
 
-        val cutoff = slot<AppWeightCutoff>()
+        val cutoff = slot<ProfileWeightStop>()
         coVerify(exactly = 1) { coordinator.start(9, weightProfile.copy(userId = 7), capture(cutoff)) }
-        assertEquals(30f, cutoff.captured.targetGrams)
-        assertEquals(WeightCutoffSource.Bookoo, cutoff.captured.source)
+        assertEquals(60f, cutoff.captured.targetGrams)
+        assertEquals(WeightStopSource.Bookoo, cutoff.captured.source)
     }
 
     @Test
@@ -186,9 +185,10 @@ class StartProfileBrewingUseCaseTest {
         every { scale.state } returns MutableStateFlow(BookooScaleState(connected = true, reading = reading))
         val useCase = StartProfileBrewingUseCase(provider, users, coordinator, scale)
 
-        val weightStopUnavailable = useCase(9, volumeProfile(), stopAtWeightGrams = 30f)
+        val profile = weightProfile()
+        val weightStopUnavailable = useCase(9, profile)
 
-        coVerify(exactly = 1) { coordinator.start(9, volumeProfile().copy(userId = 7), null) }
+        coVerify(exactly = 1) { coordinator.start(9, profile.copy(userId = 7, finishCondition = null), null) }
         assertTrue(weightStopUnavailable)
     }
 
@@ -198,9 +198,11 @@ class StartProfileBrewingUseCaseTest {
         every { scale.state } returns MutableStateFlow(BookooScaleState(connected = true, reading = reading))
         val useCase = StartProfileBrewingUseCase(provider, users, coordinator, scale)
 
-        useCase(9, volumeProfile(), stopAtWeightGrams = 30f)
+        val profile = weightProfile()
+        val weightStopUnavailable = useCase(9, profile)
 
-        coVerify(exactly = 1) { coordinator.start(9, volumeProfile().copy(userId = 7), null) }
+        coVerify(exactly = 1) { coordinator.start(9, profile.copy(userId = 7, finishCondition = null), null) }
+        assertTrue(weightStopUnavailable)
     }
 
     @Test
@@ -212,15 +214,15 @@ class StartProfileBrewingUseCaseTest {
             telemetryTime = Clock.System.now(),
         )
         every { scale.state } returns MutableStateFlow(BookooScaleState())
-        val profile = volumeProfile()
+        val profile = weightProfile()
         val useCase = StartProfileBrewingUseCase(provider, users, coordinator, scale)
 
-        useCase(9, profile, stopAtWeightGrams = 30f)
+        useCase(9, profile)
 
-        val cutoff = slot<AppWeightCutoff>()
+        val cutoff = slot<ProfileWeightStop>()
         coVerify(exactly = 1) { coordinator.start(9, profile.copy(userId = 7), capture(cutoff)) }
-        assertEquals(30f, cutoff.captured.targetGrams)
-        assertEquals(WeightCutoffSource.MachineScale, cutoff.captured.source)
+        assertEquals(36f, cutoff.captured.targetGrams)
+        assertEquals(WeightStopSource.MachineScale, cutoff.captured.source)
     }
 
     @Test
@@ -233,14 +235,14 @@ class StartProfileBrewingUseCaseTest {
         )
         val reading = BookooScaleReading(BookooScaleFrame(1_000, 0f, 0f, 100), Clock.System.now(), "")
         every { scale.state } returns MutableStateFlow(BookooScaleState(connected = true, reading = reading))
-        val profile = volumeProfile()
+        val profile = weightProfile()
         val useCase = StartProfileBrewingUseCase(provider, users, coordinator, scale)
 
-        useCase(9, profile, stopAtWeightGrams = 30f)
+        useCase(9, profile)
 
-        val cutoff = slot<AppWeightCutoff>()
+        val cutoff = slot<ProfileWeightStop>()
         coVerify(exactly = 1) { coordinator.start(9, profile.copy(userId = 7), capture(cutoff)) }
-        assertEquals(WeightCutoffSource.Bookoo, cutoff.captured.source)
+        assertEquals(WeightStopSource.Bookoo, cutoff.captured.source)
     }
 
     @Test
@@ -248,9 +250,11 @@ class StartProfileBrewingUseCaseTest {
         every { scale.state } returns MutableStateFlow(BookooScaleState(connected = true))
         val useCase = StartProfileBrewingUseCase(provider, users, coordinator, scale)
 
-        useCase(9, volumeProfile(), stopAtWeightGrams = 30f)
+        val profile = weightProfile()
+        val weightStopUnavailable = useCase(9, profile)
 
-        coVerify(exactly = 1) { coordinator.start(9, volumeProfile().copy(userId = 7), null) }
+        coVerify(exactly = 1) { coordinator.start(9, profile.copy(userId = 7, finishCondition = null), null) }
+        assertTrue(weightStopUnavailable)
     }
 
     private fun volumeProfile() = BrewProfile(
@@ -258,6 +262,14 @@ class StartProfileBrewingUseCaseTest {
         name = "Volume shot",
         description = "",
         finishCondition = Condition.Volume(60f),
+        steps = listOf(ProfileStep.Pressure(30, 9f)),
+    )
+
+    private fun weightProfile(targetGrams: Float = 36f) = BrewProfile(
+        userId = 7,
+        name = "Weight shot",
+        description = "",
+        finishCondition = Condition.Weight(targetGrams),
         steps = listOf(ProfileStep.Pressure(30, 9f)),
     )
 }

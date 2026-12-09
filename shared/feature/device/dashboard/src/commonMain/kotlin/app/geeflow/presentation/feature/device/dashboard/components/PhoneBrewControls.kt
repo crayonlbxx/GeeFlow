@@ -23,8 +23,6 @@ internal fun PhoneBrewControls(
     state: DeviceDashboardViewState,
     onEvent: (DeviceDashboardEvent) -> Unit,
     onDetails: () -> Unit,
-    targetWeightGrams: Float? = null,
-    stopAtYield: Boolean = false,
     onStartLiveRecipe: (() -> Unit)? = null,
 ) {
     val idle = state.brewButtonState == BrewButtonState.Idle
@@ -54,7 +52,7 @@ internal fun PhoneBrewControls(
             onClick = {
                 if (active) onEvent(DeviceDashboardEvent.StopBrewClicked)
                 else if (onStartLiveRecipe != null) onStartLiveRecipe()
-                else onEvent(DeviceDashboardEvent.BrewClicked(targetWeightGrams, stopAtYield))
+                else onEvent(DeviceDashboardEvent.BrewClicked())
             },
             enabled = idle || active,
             modifier = Modifier.fillMaxWidth().height(64.dp),

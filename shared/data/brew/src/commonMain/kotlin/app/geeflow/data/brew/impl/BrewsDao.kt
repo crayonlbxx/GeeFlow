@@ -40,6 +40,7 @@ class BrewsDao(database: AppDatabase) {
             singleDoseGrindingSpeed = brewProfile.singleDoseSettings.grindingSpeed.toLong(),
             program = brewProfile.program,
             position = brewProfile.position.toLong(),
+            intendedRatio = brewProfile.intendedRatio.toDouble(),
         )
         return dbQuery.lastInsertId().executeAsOne()
     }
@@ -72,6 +73,7 @@ class BrewsDao(database: AppDatabase) {
         singleDoseGrindingSpeed: Long,
         program: BrewProgram,
         position: Long,
+        intendedRatio: Double,
     ): BrewProfile = BrewProfile(
         id = id,
         userId = userId,
@@ -86,5 +88,6 @@ class BrewsDao(database: AppDatabase) {
         ),
         program = program,
         position = position.toInt(),
+        intendedRatio = intendedRatio.toFloat(),
     )
 }

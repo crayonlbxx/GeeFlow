@@ -27,12 +27,15 @@ data class ProfileListViewState(
         val finishCondition: Condition? = null,
         val targetData: Map<Float, ChartData> = emptyMap(),
         val controlKind: ProfileControlKind = program?.controlKind() ?: ProfileControlKind.Other,
+        val intendedRatio: Float = 2f,
     )
 
     data class HistoryBrew(
         val id: String,
         val name: String,
         val description: String,
+        val dateTime: String = "",
+        val grindSetting: String? = null,
         val selected: Boolean = false,
     )
 }

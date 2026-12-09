@@ -18,9 +18,9 @@ class LitaRecipeSupportTest {
     fun `adaptive and londinium are app controlled and retain cup weight goals on LITA BA`() = runTest {
         val controller = WendougeeController(SupportedDevice.LitaBA, backgroundScope, mockk())
         val recipes = DefaultBrewProfileProvider().getDefaultProfiles(1)
-            .filter { it.name in setOf("Adaptive v2", "Londinium") }
+            .filter { it.name in setOf("Adaptive v2 - med/light", "Londinium") }
 
-        assertEquals(setOf("Adaptive v2", "Londinium"), recipes.map { it.name }.toSet())
+        assertEquals(setOf("Adaptive v2 - med/light", "Londinium"), recipes.map { it.name }.toSet())
         recipes.forEach { profile ->
             assertEquals(ProfileExecution.AppControlled, controller.assessProfile(profile).execution, profile.name)
             assertTrue(profile.finishCondition is Condition.Weight, profile.name)

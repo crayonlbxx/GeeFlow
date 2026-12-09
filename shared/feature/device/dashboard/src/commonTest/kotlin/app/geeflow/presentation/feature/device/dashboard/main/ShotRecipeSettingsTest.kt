@@ -22,7 +22,6 @@ class ShotRecipeSettingsTest {
         assertEquals(37f, settings.targetGrams)
         assertEquals(37f / 18f, settings.ratio)
         assertEquals(30.8f, settings.withDose(15f).targetGrams)
-        assertEquals(true, settings.stopAtYield)
     }
 
     @Test
@@ -31,21 +30,6 @@ class ShotRecipeSettingsTest {
 
         assertEquals(18f, settings.doseGrams)
         assertEquals(30f, settings.targetGrams)
-        assertEquals(false, settings.stopAtYield)
-    }
-
-    @Test
-    fun ratioEditArmsYieldStopAndDoseEditKeepsItArmed() {
-        val settings = ShotRecipeSettings.forRecipe(18f, 36f).changeRatio(0.1f)
-
-        assertEquals(true, settings.stopAtYield)
-        assertEquals(true, settings.withDose(15f).stopAtYield)
-    }
-
-    @Test
-    fun weightCutoffUsesTheEarlierOfRecipeAndRequestedTargets() {
-        assertEquals(30f, earlierWeightTarget(recipeTargetGrams = 36f, requestedTargetGrams = 30f))
-        assertEquals(36f, earlierWeightTarget(recipeTargetGrams = 36f, requestedTargetGrams = 40f))
     }
     @Test
     fun historyUsesRecordedSetupAndDoesNotBorrowMismatchedRecipeDefaults() {

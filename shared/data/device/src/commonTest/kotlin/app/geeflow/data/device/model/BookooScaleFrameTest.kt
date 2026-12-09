@@ -11,6 +11,10 @@ class BookooScaleFrameTest {
         assertEquals(0f, positive.weightGrams)
         assertEquals(0.02f, positive.reportedFlowGramsPerSecond)
         assertEquals(50, positive.batteryPercent)
+        assertEquals(false, positive.flowSmoothingEnabled)
+
+        val smoothingOn = "030B000000012B0000002B00023200460101007F".hex()
+        assertEquals(true, BookooScaleFrame.decode(smoothingOn)?.flowSmoothingEnabled)
 
         val negative = BookooScaleFrame.decode("030B000000012D0005962D17943200460100006C".hex())!!
         assertEquals(-14.3f, negative.weightGrams)

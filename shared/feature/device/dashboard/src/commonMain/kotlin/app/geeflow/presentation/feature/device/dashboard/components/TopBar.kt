@@ -106,6 +106,7 @@ internal fun TopBar(
     compactPhoneTemperatures: Boolean = false,
     onEvent: (DeviceDashboardEvent) -> Unit = {},
     modifier: Modifier = Modifier,
+    showScaleControl: Boolean = true,
 ) {
     val avatarLabel = stringResource(Res.string.dashboard_profile_settings)
     BoxWithConstraints(modifier) {
@@ -130,7 +131,7 @@ internal fun TopBar(
                         BoilerTemperatures(device, { onEvent(TemperatureClicked) }, Modifier.weight(1f), compact = true)
                     }
                     ConnectionStatusButton(device, onEvent)
-                    if (inlineConnections) {
+                    if (inlineConnections && showScaleControl) {
                         ScaleToggleButton(scaleConnected, scaleConnecting, scaleReceiving, onScaleToggle)
                     }
                     if (separateTemperatures) Spacer(Modifier.weight(1f))
@@ -142,7 +143,7 @@ internal fun TopBar(
                         onEvent = onEvent,
                     )
                 }
-                if (!inlineConnections) {
+                if (!inlineConnections && showScaleControl) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -180,6 +181,7 @@ internal fun TopBar(
                     onEvent = onEvent,
                     compact = compactActions,
                     modifier = if (compactActions) Modifier.wrapContentWidth() else Modifier.weight(1f),
+                    showScaleControl = showScaleControl,
                 )
             }
         }
@@ -196,6 +198,7 @@ internal fun BrewMachineSidebar(
     onEvent: (DeviceDashboardEvent) -> Unit,
     modifier: Modifier = Modifier,
     displayOptions: @Composable ColumnScope.() -> Unit = {},
+    showScaleControl: Boolean = true,
     controls: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
@@ -238,7 +241,9 @@ internal fun BrewMachineSidebar(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp),
         )
-        ScaleToggleButton(scaleConnected, scaleConnecting, scaleReceiving, onScaleToggle, Modifier.fillMaxWidth())
+        if (showScaleControl) {
+            ScaleToggleButton(scaleConnected, scaleConnecting, scaleReceiving, onScaleToggle, Modifier.fillMaxWidth())
+        }
         CleaningButton(onClick = { onEvent(CleaningClicked) }, modifier = Modifier.fillMaxWidth())
         SettingsButton(onClick = { onEvent(SettingsClicked) }, modifier = Modifier.fillMaxWidth())
         displayOptions()
@@ -264,13 +269,16 @@ private fun ActionBar(
     onEvent: (DeviceDashboardEvent) -> Unit,
     compact: Boolean,
     modifier: Modifier = Modifier,
+    showScaleControl: Boolean,
 ) {
     Row(
         modifier = modifier.height(48.dp),
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ScaleToggleButton(scaleConnected, scaleConnecting, scaleReceiving, onScaleToggle)
+        if (showScaleControl) {
+            ScaleToggleButton(scaleConnected, scaleConnecting, scaleReceiving, onScaleToggle)
+        }
         if (compact) {
             HorizontalSpacer(6.dp)
             DashboardMenu(

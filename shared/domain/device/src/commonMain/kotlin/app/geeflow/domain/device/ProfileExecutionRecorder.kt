@@ -54,7 +54,7 @@ class ProfileExecutionRecorder(private val history: BrewHistoryRepository) {
 
 private fun extractionStart(trace: ProfileExecutionTrace): Pair<Long, Boolean>? {
     val phases = (trace.profile.program as? BrewProgram.Phases)?.phases ?: return null
-    val index = phases.indexOfFirst {
+    val index = phases.indexOfFirst { it.startsExtraction }.takeIf { it >= 0 } ?: phases.indexOfFirst {
         it.name.trim().equals("Extraction", ignoreCase = true) ||
             it.name.trim().equals("Extraction start", ignoreCase = true)
     }

@@ -1,5 +1,6 @@
 package app.geeflow.domain.device.recipe
 
+import app.geeflow.data.brew.model.BrewMetric
 import app.geeflow.data.brew.model.PhaseControl
 import app.geeflow.data.brew.model.PressureLocation
 import app.geeflow.data.device.*
@@ -28,7 +29,7 @@ class LiveRecipeCoordinatorTest {
             readings.emit(reading)
         }
     }
-    private class Fixture(scope: CoroutineScope, val confirmsStop: Boolean = true, temperature: Int? = null) {
+    private class Fixture(scope: CoroutineScope, val confirmsStop: Boolean = true, temperature: Int? = null, adaptive: Boolean = false) {
         val device = MutableStateFlow(DeviceState(connectionStatus = DeviceState.ConnectionStatus.Connected, brewStatus = DeviceState.BrewStatus.Idle,
             telemetryTime = Clock.System.now(), statusTime = Clock.System.now(), pressure = 0f, flowRate = 0f, volume = 0f))
         val provider = mockk<DeviceControllerProvider>()
@@ -40,12 +41,16 @@ class LiveRecipeCoordinatorTest {
         val commandStarted = CompletableDeferred<Unit>()
         val releaseCommand = CompletableDeferred<Unit>()
         val coordinator = LiveBrewTestCoordinator(provider, scale, execution, scope)
-        val document = LiveRecipeDocument(id = "coordinator", name = "coordinator", phases = listOf(RecipePhase("pressure", target = RecipeValue(value = 4f), maximumDurationMillis = 10_000)), settings = RecipeShotSettings(temperatureC = temperature))
+        val document = if (adaptive) AdaptiveFeedbackRecipe.document else LiveRecipeDocument(id = "coordinator", name = "coordinator", phases = listOf(RecipePhase("pressure", target = RecipeValue(value = 4f), maximumDurationMillis = 10_000)), settings = RecipeShotSettings(temperatureC = temperature))
         init {
             every { provider.getController(1) } returns controller
             every { controller.deviceState } returns device
             every { controller.profiles } returns profiles
-            every { controller.profilingCapabilities } returns ProfilingCapabilities(livePressure = mapOf(PressureLocation.Pump to TargetRange(0f, 12f, .1f)), minimumWriteIntervalMillis = 100)
+            every { controller.profilingCapabilities } returns ProfilingCapabilities(
+                livePressure = mapOf(PressureLocation.Pump to TargetRange(0f, 12f, .1f)),
+                minimumWriteIntervalMillis = 100,
+                telemetry = setOf(BrewMetric.PumpPressure, BrewMetric.PumpFlow, BrewMetric.PumpedVolume),
+            )
             every { profiles.isLiveSessionActive(any()) } answers { firstArg<DeviceState>().brewStatus == DeviceState.BrewStatus.FreeVariable }
             every { session.requiresContinuousUpdates } returns false
             coEvery { profiles.openLiveSession(any()) } coAnswers {
@@ -61,11 +66,11 @@ class LiveRecipeCoordinatorTest {
                 if (confirmsStop) device.value = device.value.copy(brewStatus = DeviceState.BrewStatus.Idle, statusTime = Clock.System.now())
             }
         }
-        suspend fun start(scope: CoroutineScope) {
+        suspend fun start(scope: CoroutineScope, scaleInput: LiveRecipeScaleInput = LiveRecipeScaleInput.Bookoo) {
             device.value = device.value.copy(telemetryTime = Clock.System.now(), statusTime = Clock.System.now())
             scale.origin = TimeSource.Monotonic.markNow() - 700.milliseconds
-            scale.state.value = scale.state.value.copy(reading = scale.state.value.reading!!.copy(receivedAt = Clock.System.now(), monotonicMark = scale.origin))
-            coordinator.startLive(1, LiveTestRecipe.fromDocument(document), document.controlSettings(), scope)
+            scale.state.value = scale.state.value.copy(reading = scale.state.value.reading?.copy(receivedAt = Clock.System.now(), monotonicMark = scale.origin))
+            coordinator.startLive(1, LiveTestRecipe.fromDocument(document), document.controlSettings(), scope, scaleInput)
         }
     }
     @Test fun scaleNotificationsAreAllProcessedWhileMachineAcknowledgementIsBlocked() = runTest {
@@ -147,6 +152,54 @@ class LiveRecipeCoordinatorTest {
         assertFalse(fixture.coordinator.state.value.stopPending)
         assertTrue(fixture.coordinator.state.value.captureEvents.any { it.type == "command_failed" })
         coVerify(exactly = 1) { fixture.session.stop() }
+    }
+
+    @Test fun adaptiveRunStopsWhenTheScaleUsedAtStartDisconnects() = runTest {
+        val fixture = Fixture(backgroundScope, adaptive = true)
+        fixture.start(backgroundScope)
+        runCurrent()
+        assertTrue(fixture.commandStarted.isCompleted)
+        fixture.scale.state.value = fixture.scale.state.value.copy(connected = false)
+        fixture.releaseCommand.complete(Unit)
+        advanceTimeBy(51)
+        runCurrent()
+        assertTrue(fixture.coordinator.state.value.captureEvents.any {
+            it.type == "run_ended" && it.fields["reason"] == "scale_lost"
+        })
+        assertEquals("scale_disconnected", fixture.coordinator.state.value.fallbackStatus)
+        coVerify(exactly = 1) { fixture.session.applyTarget(match { it is PhaseControl.Pressure }) }
+        coVerify(exactly = 1) { fixture.session.stop() }
+    }
+
+    @Test fun adaptiveSamplesCarryTheMeasuredValuesUsedByTheBrewFooter() = runTest {
+        val fixture = Fixture(backgroundScope, adaptive = true)
+        fixture.device.value = fixture.device.value.copy(volume = 8f, flowRate = 1.4f, brewBoilerTemp = 92.5f)
+        fixture.releaseCommand.complete(Unit)
+        fixture.start(backgroundScope, LiveRecipeScaleInput.None)
+        runCurrent()
+
+        val sample = assertNotNull(fixture.coordinator.state.value.lastSample)
+        assertEquals(8f, sample.pumpedVolumeMl)
+        assertEquals(1.4f, sample.machineFlowMlPerSecond)
+        assertEquals(92.5f, sample.brewBoilerTempC)
+    }
+
+    @Test fun adaptivePumpOnlyRunTimesOutAStalledWriteAndNeverReleasesQueuedWork() = runTest {
+        val fixture = Fixture(backgroundScope, adaptive = true)
+        fixture.scale.state.value = BookooScaleState()
+        fixture.start(backgroundScope, LiveRecipeScaleInput.None)
+        runCurrent()
+        assertTrue(fixture.commandStarted.isCompleted)
+        advanceTimeBy(751)
+        runCurrent()
+        fixture.releaseCommand.complete(Unit)
+        advanceTimeBy(500)
+        runCurrent()
+        assertTrue(fixture.coordinator.state.value.captureEvents.any {
+            it.type == "run_ended" && it.fields["reason"] == "control_timeout"
+        })
+        coVerify(exactly = 1) { fixture.session.applyTarget(any()) }
+        coVerify(exactly = 1) { fixture.execution.endExternalControl(1) }
     }
 
     @Test fun disconnectSimulationRecordsAutonomousStopBeforeInterventionAndReconnect() = runTest {

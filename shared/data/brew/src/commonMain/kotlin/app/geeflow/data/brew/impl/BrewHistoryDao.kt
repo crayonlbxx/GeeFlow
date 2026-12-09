@@ -73,6 +73,9 @@ class BrewHistoryDao(private val database: AppDatabase) {
             grindSetting = if (existing != null) existing.grindSetting else metadata.grindSetting,
             recipeRatio = existing?.recipeRatio ?: metadata.recipeRatio,
             recipeTargetGrams = existing?.recipeTargetGrams ?: metadata.recipeTargetGrams,
+            finalWeightGrams = if (metadata.finalWeightGrams == null ||
+                (metadata.finalWeightGrams == 0f && (existing?.finalWeightGrams ?: 0f) > 0.2f)
+            ) existing?.finalWeightGrams ?: metadata.finalWeightGrams else metadata.finalWeightGrams,
         ))
     }
 
@@ -172,7 +175,10 @@ class BrewHistoryDao(private val database: AppDatabase) {
     }
 
     fun deleteBrew(id: Long) {
-        dbQuery.deleteById(id)
+        database.transaction {
+            dbQuery.deleteUnsharedMetadataForBrew(id)
+            dbQuery.deleteById(id)
+        }
     }
 
     @Suppress("LongParameterList")

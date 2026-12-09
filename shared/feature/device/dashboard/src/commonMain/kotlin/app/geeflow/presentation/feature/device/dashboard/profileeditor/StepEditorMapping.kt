@@ -37,6 +37,7 @@ internal fun StepEditorViewState.toStep(): ProfileEditorViewState.Step? {
     return source.copy(
         type = type,
         phaseName = name,
+        startsExtraction = startsExtraction,
         value = value,
         timeSec = ceil(maximum).toInt(),
         minimumDurationMillis = 0,

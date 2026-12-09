@@ -37,7 +37,6 @@
     <string name="device_dashboard_target">Target</string>
     <string name="device_dashboard_connect_scale">Connect scale</string>
     <string name="device_dashboard_flow_range">Flow range</string>
-    <string name="device_dashboard_flow_range_exceeded">Range exceeded: %1$s is above %2$d ml/s</string>
     <string name="device_dashboard_target_flow">Target flow: %1$s ml/s</string>
     <string name="device_dashboard_pressure_chart">Pressure (bar)</string>
     <string name="device_dashboard_water_flow_chart">Water flow (ml/s)</string>
@@ -101,7 +100,7 @@
 
     <!-- Brew History -->
     <string name="brew_history_empty">No brews recorded yet</string>
-    <string name="brew_history_manual">Manual brew</string>
+    <string name="brew_history_manual">M - quick key brew</string>
     <string name="brew_history_freehand">Freehand brew</string>
     <string name="brew_history_profile">Profile brew</string>
     <string name="brew_history_description">%1$s • %2$d s</string>
@@ -115,7 +114,7 @@
     <string name="dashboard_dose">Bean weight</string>
     <string name="dashboard_grind">Grind</string>
     <string name="dashboard_shot_date">Current shot</string>
-    <string name="dashboard_decent_shot_history">Decent shot history</string>
+    <string name="dashboard_decent_shot_history">Shot history</string>
     <string name="dashboard_shot_dose">Dose %1$s g</string>
     <string name="dashboard_shot_dose_missing">Dose —</string>
     <string name="dashboard_shot_preinfusion">Preinfusion</string>
@@ -132,8 +131,13 @@
     <string name="dashboard_shot_older">Older shot</string>
     <string name="dashboard_shot_newer">Newer shot</string>
     <string name="dashboard_ratio">Ratio</string>
+    <string name="profile_editor_intended_ratio">Intended ratio (1:x)</string>
     <string name="dashboard_target_output">Target output</string>
-    <string name="dashboard_machine_weight_target">Machine stop · %1$s g</string>
+    <string name="dashboard_machine_weight_target">Profile stop · %1$s g</string>
+    <string name="dashboard_scale_tared">Scale tared</string>
+    <string name="dashboard_scale_zero_not_confirmed">Scale did not confirm zero; starting with configured stop criteria</string>
+    <string name="dashboard_scale_tare_failed">Could not tare scale; starting with configured stop criteria</string>
+    <string name="dashboard_stopping_for_weight">Approaching profile weight stop</string>
     <string name="dashboard_output_reference_only">Output is informational for this profile. Its saved stop rule stays the same.</string>
     <string name="dashboard_connect_scale">Connect scale</string>
     <string name="dashboard_connecting_scale">Connecting to scale…</string>
@@ -276,7 +280,7 @@
     <string name="dashboard_app_scale">App scale</string>
     <string name="dashboard_connect_app_scale">Connect</string>
     <string name="dashboard_disconnect_app_scale">Disconnect</string>
-    <string name="dashboard_weight_stop_unavailable">No app scale connected. The recipe will run as programmed.</string>
+    <string name="dashboard_weight_stop_unavailable">This profile’s weight stop needs a scale; its programmed fallback will run.</string>
     <string name="dashboard_scan">Scan</string>
     <string name="dashboard_decrease">Decrease %1$s</string>
     <string name="dashboard_increase">Increase %1$s</string>
@@ -285,6 +289,22 @@
     <string name="dashboard_disconnect_machine">Disconnect machine</string>
     <string name="dashboard_import_recipe">Create or import live recipe</string>
     <string name="dashboard_recipe_actions">Recipe actions</string>
+    <string name="dashboard_adaptive_experimental">Experimental</string>
+    <string name="dashboard_adaptive_scale_disconnected">Scale disconnected</string>
+    <string name="dashboard_adaptive_scale_without_weight">The shot will run without a weight cutoff and stop at the recipe’s time limit or any configured volume limit. Continue?</string>
+    <string name="dashboard_adaptive_scale_proceed">Brew without scale</string>
+    <string name="dashboard_adaptive_scale_cancel">Cancel</string>
+    <string name="dashboard_adaptive_scale_disconnected_stop">Scale disconnected. Stopping the shot.</string>
+    <string name="dashboard_adaptive_scale_stale_stop">Scale readings stopped. Stopping the shot.</string>
+    <string name="dashboard_adaptive_scale_invalid_stop">Scale readings became invalid. Stopping the shot.</string>
+    <string name="dashboard_demo_grind">Simulated grind</string>
+    <string name="dashboard_demo_grind_coarse">Too coarse</string>
+    <string name="dashboard_demo_grind_right">Just right</string>
+    <string name="dashboard_demo_grind_fine">Too fine</string>
+    <string name="dashboard_adaptive_demo_scale">Simulate cup scale</string>
+    <string name="dashboard_adaptive_limits_scaled">Experimental · Stops at yield, %1$s mL pumped or %2$s h</string>
+    <string name="dashboard_adaptive_limits_pump">Experimental · Machine flow only · Stops at %1$s mL pumped or %2$s h</string>
+    <string name="dashboard_live_stop_pending">Stop pending · Waiting for machine confirmation</string>
     <string name="dashboard_ready_recipe">Ready</string>
     <string name="dashboard_edit_recipe">Edit recipe</string>
     <string name="dashboard_machine_error">Machine error</string>
@@ -304,8 +324,6 @@
     <string name="profile_list_target_none">No target</string>
     <string name="profile_sync_ready">Not synced yet</string>
     <string name="dashboard_parameters">Recipe parameters</string>
-    <string name="dashboard_history_save_grind">Save grind</string>
-    <string name="dashboard_history_last_sample">Temperature, flow and pressure: last recorded sample</string>
     <string name="dashboard_phase_dynamic">Adaptive target</string>
     <string name="dashboard_phase_max">up to %1$s s</string>
     <string name="dashboard_phase_until">Until %1$s · %2$s</string>
@@ -321,10 +339,15 @@
     <string name="dashboard_phase_time">Time</string>
     <string name="dashboard_source_details">Source details</string>
     <string name="dashboard_flow_title">Flow</string>
-    <string name="dashboard_history_grind_saved">Grind saved</string>
     <string name="dashboard_history_index">Record %1$d</string>
     <string name="dashboard_phase_and">and</string>
     <string name="dashboard_phase_or">or</string>
     <string name="dashboard_phase_min">minimum %1$s s</string>
     <string name="dashboard_phase_stable">measurement stability %1$s s</string>
+    <string name="brew_history_duration">%1$d s</string>
+    <string name="brew_history_delete">Delete brew</string>
+    <string name="brew_history_delete_confirm">Delete this brew and its recorded data?</string>
+    <string name="brew_history_cancel">Cancel</string>
+    <string name="brew_history_delete_action">Delete</string>
+    <string name="dashboard_tracking_test_limits">Experimental test · follows this profile’s timed phases · no shared yield or pumped-volume stop · profile pressure ceiling, slew, and measured-pressure stop remain active</string>
 </resources>

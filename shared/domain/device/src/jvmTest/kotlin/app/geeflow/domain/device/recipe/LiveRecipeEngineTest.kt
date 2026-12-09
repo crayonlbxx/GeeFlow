@@ -5,8 +5,21 @@ import app.geeflow.data.device.model.*
 import kotlin.test.*
 
 class LiveRecipeEngineTest {
+    @Test fun pressureRecipeCanRemoveScaleExitsButCupFlowStillRequiresScale() {
+        val pressure = LiveRecipeDocument(
+            id = "no-scale", name = "No scale",
+            phases = listOf(RecipePhase("pressure", exits = listOf(
+                RecipeExit(RecipeMetric.Weight, threshold = 5f),
+                RecipeExit(RecipeMetric.Pressure, threshold = 3f),
+            ))),
+        )
+        assertFalse(pressure.requiresScaleFeedback)
+        assertEquals(listOf(RecipeMetric.Pressure), pressure.withoutScaleExits().phases.single().exits.map { it.metric })
+        assertTrue(pressure.copy(phases = listOf(RecipePhase("cup", control = RecipeControl.CupFlow))).requiresScaleFeedback)
+    }
     private fun fixture(name: String) = LiveRecipeImport.parse(requireNotNull(javaClass.getResource("/live_recipes/$name")).readText(), name)
-    private fun engine(document: LiveRecipeDocument) = LiveRecipeEngine(LiveRecipeCompiler.compile(document))
+    private fun engine(document: LiveRecipeDocument, useWeight: Boolean = true) =
+        LiveRecipeEngine(LiveRecipeCompiler.compile(document), useWeight)
     private fun measurements(at: Long, pressure: Float = 3f, flow: Float = 1.3f, cupFlow: Float = .9f, weight: Float = 0f, volume: Float = 0f) = RecipeMeasurements(mapOf(
         RecipeMetric.Pressure to TimedRecipeValue(pressure, at), RecipeMetric.MachineFlow to TimedRecipeValue(flow, at),
         RecipeMetric.CupFlow to TimedRecipeValue(cupFlow, at), RecipeMetric.Weight to TimedRecipeValue(weight, at), RecipeMetric.Volume to TimedRecipeValue(volume, at),
@@ -80,7 +93,7 @@ class LiveRecipeEngineTest {
         assertEquals(6f, runtime.tick(50_000, measurements(50_000)).requestedTarget!!, .001f)
         val changed = recipe.copy(settings = recipe.settings.copy(targetWeightGrams = 30f))
         assertEquals(recipe.phases, changed.phases)
-        assertEquals("global_weight", engine(changed).tick(0, measurements(0, weight = 30f)).finish)
+        assertEquals("profile_weight_stop", engine(changed).tick(0, measurements(0, weight = 30f)).finish)
     }
     @Test fun genericSyntheticRecipeWorksWithAnUnrelatedNameAndPhaseOrder() {
         val synthetic = LiveRecipeDocument(id = "unseen", name = "Different cup experiment", phases = listOf(
@@ -174,7 +187,7 @@ class LiveRecipeEngineTest {
             RecipePhase("two", maximumDurationMillis = 10_000, minimumDurationMillis = 100,
                 exits = listOf(RecipeExit(RecipeMetric.Weight, threshold = 2f, scope = MeasurementScope.Step))),
         ))
-        val runtime = engine(recipe)
+        val runtime = engine(recipe, useWeight = false)
         runtime.tick(0, measurements(0, weight = 4f))
         runtime.tick(100, measurements(100, weight = 5f))
         assertNull(runtime.tick(150, measurements(150, weight = 9f)).finish)
@@ -182,7 +195,7 @@ class LiveRecipeEngineTest {
     }
     @Test fun deadlinesAreUnconditionalWhenSensorExitsDoNotMatch() {
         val document = LiveRecipeDocument(id = "deadline", name = "deadline", phases = listOf(RecipePhase("pressure", maximumDurationMillis = 50_000)), settings = RecipeShotSettings(deadlineMillis = 40_000))
-        assertEquals("shot_deadline", engine(document).tick(40_000, RecipeMeasurements(emptyMap())).finish)
+        assertEquals("shot_deadline", engine(document, useWeight = false).tick(40_000, RecipeMeasurements(emptyMap())).finish)
     }
     @Test fun legacyPhaseCopyDoesNotMutateTheOriginal() {
         val profile = BrewProfile(userId = 1, name = "Legacy", description = "", finishCondition = Condition.Weight(30f), program = BrewProgram.Phases(listOf(BrewPhase("phase", control = PhaseControl.Pressure(4f), maximumDurationMillis = 5_000))))
@@ -194,7 +207,7 @@ class LiveRecipeEngineTest {
     @Test fun maximumPhaseDurationAdvancesWithoutConsultingMissingExitSensor() {
         val document = LiveRecipeDocument(id = "max", name = "max", phases = listOf(RecipePhase("phase", maximumDurationMillis = 100,
             exits = listOf(RecipeExit(RecipeMetric.MachineFlow, threshold = 2f)))))
-        val runtime = engine(document)
+        val runtime = engine(document, useWeight = false)
         runtime.tick(0, measurements(0))
         assertEquals("program_complete", runtime.tick(100, RecipeMeasurements(mapOf(RecipeMetric.Weight to TimedRecipeValue(0f, 100)))).finish)
     }
@@ -202,10 +215,10 @@ class LiveRecipeEngineTest {
         val phase = RecipePhase("and", maximumDurationMillis = 10_000, conditionOperator = ConditionOperator.And,
             exits = listOf(RecipeExit(RecipeMetric.Pressure, threshold = 4f), RecipeExit(RecipeMetric.MachineFlow, threshold = 2f)))
         val document = LiveRecipeDocument(id = "conditions", name = "conditions", phases = listOf(phase))
-        val runtime = engine(document)
+        val runtime = engine(document, useWeight = false)
         assertNull(runtime.tick(0, measurements(0, pressure = 5f, flow = 1f)).finish)
         assertEquals("program_complete", runtime.tick(100, measurements(100, pressure = 5f, flow = 3f)).finish)
-        val either = engine(document.copy(phases = listOf(phase.copy(conditionOperator = ConditionOperator.Or))))
+        val either = engine(document.copy(phases = listOf(phase.copy(conditionOperator = ConditionOperator.Or))), useWeight = false)
         assertEquals("program_complete", either.tick(0, measurements(0, pressure = 5f, flow = 1f)).finish)
     }
     @Test fun globalVolumeStopIsIndependentOfAndPhaseExits() {
@@ -213,7 +226,7 @@ class LiveRecipeEngineTest {
             program = BrewProgram.Phases(listOf(BrewPhase("and", control = PhaseControl.Pressure(4f), maximumDurationMillis = 10_000,
                 conditionOperator = ConditionOperator.And, exitConditions = listOf(ExitCondition(BrewMetric.PumpPressure, ThresholdComparison.Above, 8f))))))
         val document = LiveRecipeImport.fromProfile(profile, "volume-copy")
-        assertEquals("global_volume", engine(document).tick(0, measurements(0, pressure = 2f, volume = 40f)).finish)
+        assertEquals("profile_volume_stop", engine(document, useWeight = false).tick(0, measurements(0, pressure = 2f, volume = 40f)).finish)
     }
     @Test fun existingAdaptiveProbeConvertsWithoutRecipeSpecificRuntimeLogic() {
         val source = BrewProfile(

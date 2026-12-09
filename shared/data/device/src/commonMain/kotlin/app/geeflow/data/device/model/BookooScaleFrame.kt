@@ -6,6 +6,7 @@ data class BookooScaleFrame(
     val weightGrams: Float,
     val reportedFlowGramsPerSecond: Float,
     val batteryPercent: Int,
+    val flowSmoothingEnabled: Boolean = false,
 ) {
     companion object {
         fun decode(bytes: ByteArray): BookooScaleFrame? {
@@ -21,7 +22,7 @@ data class BookooScaleFrame(
             val rate = if (bytes.u8(10) == SIGN_MINUS) -rateMagnitude else rateMagnitude
             val battery = bytes.u8(13)
             if (battery !in 0..100 || !weight.isFinite() || !rate.isFinite()) return null
-            return BookooScaleFrame(bytes.u24(2).toLong(), weight, rate, battery)
+            return BookooScaleFrame(bytes.u24(2).toLong(), weight, rate, battery, bytes.u8(17) == FLOW_SMOOTHING_ON)
         }
 
         private const val PACKET_SIZE = 20
@@ -32,6 +33,7 @@ data class BookooScaleFrame(
         // and '-' (0x2D) in both sign fields; 0/1 was an incorrect provisional mapping.
         private const val SIGN_PLUS = 0x2B
         private const val SIGN_MINUS = 0x2D
+        private const val FLOW_SMOOTHING_ON = 0x01
     }
 }
 

@@ -63,7 +63,10 @@ import androidx.compose.material3.TextButton
 import app.geeflow.domain.device.recipe.RecipeControl
 import app.geeflow.domain.device.recipe.RecipeValueSource
 import app.geeflow.domain.device.recipe.LiveRecipeDocument
+import app.geeflow.domain.device.recipe.isTrackingTest
 import app.geeflow.domain.device.recipe.LiveRecipeCompiler
+import app.geeflow.domain.device.recipe.usesAdaptiveFeedback
+import app.geeflow.domain.device.recipe.requiresScaleFeedback
 import app.geeflow.presentation.feature.device.dashboard.livecontrol.rememberLiveBrewServiceStarter
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
@@ -93,6 +96,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,6 +114,10 @@ import app.geeflow.ui.text.clearText
 import app.geeflow.ui.theme.GeeFlowTheme
 import geeflow.shared.feature.device.dashboard.generated.resources.Res
 import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_empty
+import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_delete
+import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_delete_confirm
+import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_cancel
+import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_delete_action
 import geeflow.shared.feature.device.dashboard.generated.resources.profile_list_add_favorite
 import geeflow.shared.feature.device.dashboard.generated.resources.profile_list_all
 import geeflow.shared.feature.device.dashboard.generated.resources.profile_list_favorites
@@ -142,6 +150,8 @@ import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_rec
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_import_recipe
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_recipe_actions
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_scale_required
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_grind
+import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_adaptive_experimental
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_ready_recipe
 import geeflow.shared.feature.device.dashboard.generated.resources.dashboard_edit_recipe
 import org.jetbrains.compose.resources.stringResource
@@ -180,7 +190,7 @@ internal fun ProfileList(
     }
     val filteredHistory = remember(viewState.history, searchQuery) {
         viewState.history.filter { brew ->
-            searchQuery.isBlank() || brew.name.contains(searchQuery, true) || brew.description.contains(searchQuery, true)
+            searchQuery.isBlank() || brew.name.contains(searchQuery, true) || brew.description.contains(searchQuery, true) || brew.dateTime.contains(searchQuery, true)
         }
     }
 
@@ -281,7 +291,7 @@ internal fun ProfileList(
                 profiles = filteredProfiles,
                 localRecipes = localRecipes.filter { recipe ->
                     val pressure = recipe.phases.any { it.control == RecipeControl.Pressure }
-                    val flow = recipe.phases.any { it.control == RecipeControl.MachineFlow || it.control == RecipeControl.CupFlow }
+                    val flow = recipe.phases.any { it.control != RecipeControl.Pressure && it.control != RecipeControl.Pause }
                     val kind = when { pressure && flow -> ProfileControlKind.Mixed; pressure -> ProfileControlKind.Pressure; flow -> ProfileControlKind.Flow; else -> ProfileControlKind.Other }
                     (searchQuery.isBlank() || recipe.name.contains(searchQuery, true)) &&
                         when (selectedFilter) {
@@ -332,7 +342,9 @@ internal fun ProfileList(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(syncStatus)
-                    viewState.profileLibrarySyncState.message?.let { Text(it) }
+                    if (viewState.profileLibrarySyncState.phase != ProfileLibrarySyncState.Phase.Error) {
+                        viewState.profileLibrarySyncState.message?.let { Text(it) }
+                    }
                 }
             },
             confirmButton = {
@@ -487,18 +499,21 @@ private fun ProfilesColumn(
                             Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(if (phone) 2.dp else 4.dp),
                         ) {
-                            Text(recipe.name, style = if (phone) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium, maxLines = if (phone) 1 else 2, overflow = TextOverflow.Ellipsis)
+                            Text(recipe.name, style = if (phone) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium, maxLines = if (phone && !recipe.usesAdaptiveFeedback) 1 else 2, overflow = TextOverflow.Ellipsis)
                             Text(
-                                "${recipe.settings.doseGrams.toDouble().formatOneDecimal()} g / ${recipe.settings.yieldGrams.toDouble().formatOneDecimal()} g",
+                                if (recipe.settings.yieldStopEnabled) {
+                                    "${recipe.settings.doseGrams.toDouble().formatOneDecimal()} g / ${recipe.settings.yieldGrams.toDouble().formatOneDecimal()} g"
+                                } else "${recipe.settings.doseGrams.toDouble().formatOneDecimal()} g / no weight cutoff",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             val readiness = when {
-                                recipe.mappings.isNotEmpty() && !recipe.mappingsAccepted -> Res.string.dashboard_review_recipe
-                                LiveRecipeCompiler.issues(recipe).isNotEmpty() -> Res.string.dashboard_recipe_unavailable
-                                !liveScaleConnected -> Res.string.dashboard_scale_required
-                                else -> Res.string.dashboard_ready_recipe
+                                recipe.mappings.isNotEmpty() && !recipe.mappingsAccepted -> stringResource(Res.string.dashboard_review_recipe)
+                                LiveRecipeCompiler.issues(recipe).isNotEmpty() -> stringResource(Res.string.dashboard_recipe_unavailable)
+                                recipe.usesAdaptiveFeedback || recipe.isTrackingTest -> stringResource(Res.string.dashboard_adaptive_experimental)
+                                !liveScaleConnected && recipe.requiresScaleFeedback -> stringResource(Res.string.dashboard_scale_required)
+                                else -> stringResource(Res.string.dashboard_ready_recipe)
                             }
-                            Text(stringResource(readiness), style = MaterialTheme.typography.labelSmall,
+                            Text(readiness, style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         val targets = remember(recipe.phases) { livePreviewTargets(recipe) }
@@ -574,6 +589,7 @@ private fun HistoryColumn(
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
+    var deleting by remember { mutableStateOf<HistoryBrew?>(null) }
     val shouldLoadMore by remember {
         derivedStateOf {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -590,26 +606,42 @@ private fun HistoryColumn(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             items(history, key = { it.id }) { brew ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth()
                         .clip(MaterialTheme.shapes.medium)
-                        .background(
-                            if (brew.selected) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            }
-                        )
+                        .background(if (brew.selected) MaterialTheme.colorScheme.secondaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerLow)
                         .clickable { onEvent(ProfileListEvent.HistoryBrewSelected(brew.id)) }
-                        .padding(12.dp),
+                        .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(brew.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    Column(Modifier.weight(1f)) {
+                        Text(brew.name, style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("${stringResource(Res.string.dashboard_grind)} · ${brew.grindSetting?.takeIf(String::isNotBlank) ?: "—"}",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     Text(
                         brew.description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        modifier = Modifier.width(72.dp),
+                        textAlign = TextAlign.End,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
                     )
+                    Text(
+                        brew.dateTime,
+                        modifier = Modifier.padding(start = 16.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    IconButton(onClick = { deleting = brew }) {
+                        Icon(Icons.Filled.Delete, contentDescription = stringResource(Res.string.brew_history_delete),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -622,6 +654,18 @@ private fun HistoryColumn(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+    deleting?.let { brew ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text(stringResource(Res.string.brew_history_delete)) },
+            text = { Text("${brew.name} · ${brew.dateTime}\n${stringResource(Res.string.brew_history_delete_confirm)}") },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(Res.string.brew_history_cancel)) } },
+            confirmButton = { TextButton(onClick = {
+                deleting = null
+                onEvent(ProfileListEvent.DeleteHistoryBrew(brew.id))
+            }) { Text(stringResource(Res.string.brew_history_delete_action), color = MaterialTheme.colorScheme.error) } },
+        )
     }
 }
 

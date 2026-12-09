@@ -62,7 +62,7 @@ data class ProfileRunState(
     val trace: ProfileExecutionTrace? = null,
     val stopPending: Boolean = false,
     val message: String? = null,
-    val weightCutoff: AppWeightCutoff? = null,
+    val profileWeightStop: ProfileWeightStop? = null,
     val nativeExecution: Boolean = false,
 )
 
@@ -84,14 +84,12 @@ class ProfileExecutionCoordinator(
     suspend fun start(
         deviceId: Long,
         profile: BrewProfile,
-        weightCutoff: AppWeightCutoff? = null,
+        profileWeightStop: ProfileWeightStop? = null,
     ) = mutex.withLock {
         if (job?.isActive == true || state.value.stopPending || externalOwnerDeviceId != null) {
             throw MachineBusyException(deviceId)
         }
-        val executionProfile = weightCutoff?.let {
-            profile.copy(finishCondition = Condition.Weight(it.targetGrams))
-        } ?: profile
+        val executionProfile = profileWeightStop?.let { profile.withScaleWeightFinish(it.targetGrams) } ?: profile
         val controller = provider.getController(deviceId)
         controller.requireReady(deviceId)
         if (controller.deviceState.value.brewStatus != DeviceState.BrewStatus.Idle) {
@@ -101,32 +99,44 @@ class ProfileExecutionCoordinator(
         val support = controller.assessProfile(
             executionProfile,
             checkAvailability = true,
-            weightFinishHandledByAppCutoff = weightCutoff != null,
+            weightFinishHandledByExternalScale = profileWeightStop != null,
         )
         if (support.execution == ProfileExecution.Unsupported || support.issues.isNotEmpty()) {
             throw ProfileUnavailableException()
         }
 
-        if (support.execution == ProfileExecution.Native && weightCutoff == null) {
+        val scaleControlledRecording = profileWeightStop != null && executionProfile.recording != null
+        if (scaleControlledRecording) {
+            val recordingMode = requireNotNull(executionProfile.recording).controlMode
+            val liveControlAvailable = when (recordingMode) {
+                FreeHandControlMode.Flow -> controller.profilingCapabilities.liveFlow != null
+                FreeHandControlMode.Pressure -> controller.profilingCapabilities.livePressure.keys.isNotEmpty()
+            }
+            if (!liveControlAvailable) throw ProfileUnavailableException()
+        }
+
+        if (support.execution == ProfileExecution.Native && profileWeightStop == null) {
             controller.profiles.startProfileBrewing(executionProfile)
         } else {
             if (!foreground.value) throw AppBackgroundedException()
-            val nativeExecution = support.execution == ProfileExecution.Native
+            // Native recordings end when their stored timeline is exhausted. Stream them live so a
+            // connected scale target can remain the controlling stop condition.
+            val nativeExecution = support.execution == ProfileExecution.Native && !scaleControlledRecording
             // Copy collections into an immutable execution snapshot.
             val snapshot = Json.decodeFromString<BrewProfile>(Json.encodeToString(executionProfile))
-            val source = weightCutoff?.source?.name
+            val source = profileWeightStop?.source?.name
             val trace = ProfileExecutionTrace(
                 profile = snapshot,
                 startedAt = Clock.System.now(),
-                stopMode = weightCutoff?.let { "app_weight_cutoff" },
+                stopMode = profileWeightStop?.let { "profile_weight_stop" },
                 scaleSource = source,
-                stopTargetGrams = weightCutoff?.targetGrams,
+                stopTargetGrams = profileWeightStop?.targetGrams,
             )
             mutableState.value = ProfileRunState(
                 deviceId = deviceId,
                 active = true,
                 trace = trace,
-                weightCutoff = weightCutoff,
+                profileWeightStop = profileWeightStop,
                 nativeExecution = nativeExecution,
             )
             try {
@@ -153,7 +163,7 @@ class ProfileExecutionCoordinator(
                 if (!stopped) retryStop(controller, session = null, nativeExecution = nativeExecution)
                 throw error
             }
-            job = scope.launch { run(controller, snapshot, weightCutoff, nativeExecution) }
+            job = scope.launch { run(controller, snapshot, profileWeightStop, nativeExecution) }
         }
     }
 
@@ -187,7 +197,8 @@ class ProfileExecutionCoordinator(
             if (state.value.stopPending) return true
             job
         }
-        running?.cancelAndJoin()
+        running?.cancel(CancellationException("user_stop"))
+        running?.join()
         return true
     }
 
@@ -223,7 +234,7 @@ class ProfileExecutionCoordinator(
     private suspend fun run(
         controller: DeviceController,
         profile: BrewProfile,
-        weightCutoff: AppWeightCutoff?,
+        profileWeightStop: ProfileWeightStop?,
         nativeExecution: Boolean,
     ) {
         var session: LiveBrewSession? = null
@@ -268,13 +279,13 @@ class ProfileExecutionCoordinator(
                 }
             }
             if (nativeExecution) {
-                reason = monitorNativeProfile(controller, profile, requireNotNull(weightCutoff), clock)
+                reason = monitorNativeProfile(controller, profile, profileWeightStop, clock)
             } else {
                 val oldStamp = controller.deviceState.value.telemetryTime
                 session = controller.profiles.openLiveSession(profile.initialControl())
                 val engine = ProfileProgramEngine(
                     profile,
-                    finishWeightHandledExternally = profile.weightFinishHandledByBookoo(weightCutoff),
+                    finishWeightHandledExternally = profileWeightStop != null,
                 )
                 val initialTelemetry = controller.profiles.telemetry()
                 val initial = engine.tick(
@@ -295,10 +306,14 @@ class ProfileExecutionCoordinator(
                         it.telemetryTime != oldStamp && controller.profiles.isLiveSessionActive(it)
                     }
                 }
-                reason = initial.finish ?: controlLoop(controller, requireNotNull(session), profile, clock, engine, target, sent, weightCutoff)
+                reason = initial.finish ?: controlLoop(controller, requireNotNull(session), profile, clock, engine, target, sent, profileWeightStop)
             }
         } catch (error: CancellationException) {
-            reason = error.message ?: "user_stop"
+            reason = when (error.message) {
+                "user_stop" -> "user_stop"
+                "App moved to background" -> "app_backgrounded"
+                else -> "cancelled"
+            }
         } catch (error: Exception) {
             reason = error.message ?: "control_failure"
         } finally {
@@ -311,7 +326,7 @@ class ProfileExecutionCoordinator(
                 waitForNativeFinish = nativeExecution && reason == "profile_finish",
             ) { stopRequestedAt = Clock.System.now() }
             withContext(NonCancellable) { machineDiagnosticJob?.cancelAndJoin() }
-            val finalWeight = weightCutoff?.let { currentWeight(controller, it)?.first }
+            val finalWeight = profileWeightStop?.let { currentWeight(controller, it)?.first }
             mutableState.update {
                 it.copy(
                     active = false,
@@ -340,7 +355,7 @@ class ProfileExecutionCoordinator(
     private suspend fun monitorNativeProfile(
         controller: DeviceController,
         profile: BrewProfile,
-        cutoff: AppWeightCutoff,
+        profileWeightStop: ProfileWeightStop?,
         clock: TimeSource.Monotonic.ValueTimeMark,
     ): String {
         val oldStamp = controller.deviceState.value.telemetryTime
@@ -357,15 +372,16 @@ class ProfileExecutionCoordinator(
                 throw DeviceNotConnectedException(state.value.deviceId ?: 0L)
             }
             val telemetry = controller.profiles.telemetry()
-            val cutoffReading = currentWeight(controller, cutoff)
-            if (cutoffReading != null) {
+            val scaleWeight = profileWeightStop?.let { currentWeight(controller, it) }
+            if (profileWeightStop != null && scaleWeight == null) throw RequiredMeasurementLostException()
+            if (scaleWeight != null) {
                 mutableState.update { current ->
-                    current.copy(trace = current.trace?.copy(finalScaleWeightGrams = cutoffReading.first))
+                    current.copy(trace = current.trace?.copy(finalScaleWeightGrams = scaleWeight.first))
                 }
-                if (cutoffReading.first >= cutoff.targetGrams) return "app_weight_goal"
+                if (profileWeightReached(requireNotNull(profileWeightStop), scaleWeight.first)) return "profile_weight_stop"
             }
             if (device.brewStatus == DeviceState.BrewStatus.Idle) {
-                val machineFinishReached = !profile.weightFinishHandledByBookoo(cutoff) &&
+                val machineFinishReached = !profile.weightFinishHandledByBookoo(profileWeightStop) &&
                     profile.finishConditionReached(telemetry)
                 return if (machineFinishReached) "profile_finish" else "machine_stop"
             }
@@ -378,10 +394,10 @@ class ProfileExecutionCoordinator(
             }
             if (freshAt.elapsedNow().inWholeMilliseconds >= TELEMETRY_TIMEOUT_MS) throw TelemetryTimeoutException()
 
-            if (!(profile.machineRequiredMetrics(cutoff) - BrewMetric.CupWeight).all { telemetry[it] != null }) {
+            if (!(profile.machineRequiredMetrics(profileWeightStop) - BrewMetric.CupWeight).all { telemetry[it] != null }) {
                 throw RequiredMeasurementLostException()
             }
-            if (!profile.weightFinishHandledByBookoo(cutoff) && profile.finishConditionReached(telemetry)) {
+            if (!profile.weightFinishHandledByBookoo(profileWeightStop) && profile.finishConditionReached(telemetry)) {
                 return "profile_finish"
             }
             delay(EVALUATION_INTERVAL_MS.milliseconds)
@@ -398,7 +414,7 @@ class ProfileExecutionCoordinator(
         engine: ProfileProgramEngine,
         initialTarget: PhaseControl?,
         initialSent: PhaseControl?,
-        weightCutoff: AppWeightCutoff?,
+        profileWeightStop: ProfileWeightStop?,
     ): String {
         var freshAt = TimeSource.Monotonic.markNow()
         var stamp: Instant? = null
@@ -419,9 +435,10 @@ class ProfileExecutionCoordinator(
                 throw MachineControlChangedException()
             }
 
-            // Check the selected cutoff sensor independently of machine telemetry freshness.
+            // Check the profile's selected scale independently of machine telemetry freshness.
             // Its one-second timeout should not stretch to the longer machine telemetry timeout.
-            val cutoffReading = weightCutoff?.let { cutoff -> currentWeight(controller, cutoff) }
+            val scaleWeight = profileWeightStop?.let { profileStop -> currentWeight(controller, profileStop) }
+            if (profileWeightStop != null && scaleWeight == null) throw RequiredMeasurementLostException()
 
             if (device.telemetryTime != stamp) {
                 stamp = device.telemetryTime
@@ -431,13 +448,13 @@ class ProfileExecutionCoordinator(
             }
             if (freshAt.elapsedNow().inWholeMilliseconds >= TELEMETRY_TIMEOUT_MS) throw TelemetryTimeoutException()
             val baseTelemetry = controller.profiles.telemetry()
-            val bookooWeight = if (weightCutoff?.source == WeightCutoffSource.Bookoo) cutoffReading?.first else null
+            val bookooWeight = if (profileWeightStop?.source == WeightStopSource.Bookoo) scaleWeight?.first else null
             val telemetry = if (bookooWeight != null) {
                 baseTelemetry.copy(
                     values = baseTelemetry.values + (BrewMetric.CupWeight to bookooWeight),
                 )
             } else baseTelemetry
-            if (!(profile.machineRequiredMetrics(weightCutoff) - BrewMetric.CupWeight).all { telemetry[it] != null }) {
+            if (!(profile.machineRequiredMetrics(profileWeightStop) - BrewMetric.CupWeight).all { telemetry[it] != null }) {
                 throw RequiredMeasurementLostException()
             }
             val elapsed = clock.elapsedNow().inWholeMilliseconds
@@ -456,8 +473,8 @@ class ProfileExecutionCoordinator(
                     ),
                 )
             }
-            if (weightCutoff != null && cutoffReading != null && cutoffReading.first >= weightCutoff.targetGrams) {
-                return "app_weight_goal"
+            if (profileWeightStop != null && scaleWeight != null && profileWeightReached(profileWeightStop, scaleWeight.first)) {
+                return "profile_weight_stop"
             }
             output.finish?.let { return it }
 
@@ -537,8 +554,8 @@ class ProfileExecutionCoordinator(
                                 trace.copy(
                                     stopRequestedAt = trace.stopRequestedAt ?: stopRequestedAt,
                                     stopConfirmedAt = Clock.System.now(),
-                                    finalScaleWeightGrams = current.weightCutoff?.let { cutoff ->
-                                        currentWeight(controller, cutoff)?.first
+                                    finalScaleWeightGrams = current.profileWeightStop?.let { profileStop ->
+                                        currentWeight(controller, profileStop)?.first
                                     } ?: trace.finalScaleWeightGrams,
                                 )
                             },
@@ -572,18 +589,26 @@ class ProfileExecutionCoordinator(
         }
     }
 
+    private fun profileWeightReached(profileStop: ProfileWeightStop, weight: Float): Boolean {
+        val reading = if (profileStop.source == WeightStopSource.Bookoo && profileStop.bookooConnected()) profileStop.bookooReading() else null
+        val fresh = reading != null && (Clock.System.now() - reading.receivedAt).inWholeMilliseconds in 0..CUTOFF_SCALE_STALE_MILLIS
+        val flow = if (fresh) reading?.frame?.reportedFlowGramsPerSecond else null
+        val allowance = flow?.takeIf { it.isFinite() && it > 0f }?.let { (it * 0.5f).coerceAtMost(2f) } ?: 0f
+        return weight >= profileStop.targetGrams || weight + allowance >= profileStop.targetGrams
+    }
+
     private fun currentWeight(
         controller: DeviceController,
-        cutoff: AppWeightCutoff,
+        profileStop: ProfileWeightStop,
     ): Pair<Float, Instant>? {
         val now = Clock.System.now()
-        val sample = when (cutoff.source) {
-            WeightCutoffSource.MachineScale -> controller.deviceState.value.let { machine ->
+        val sample = when (profileStop.source) {
+            WeightStopSource.MachineScale -> controller.deviceState.value.let { machine ->
                 if (machine.smartScale?.isConnected != true) null
                 else machine.weight?.let { weight -> machine.telemetryTime?.let { weight to it } }
             }
-            WeightCutoffSource.Bookoo -> if (!cutoff.bookooConnected()) null else {
-                cutoff.bookooReading()?.let { it.frame.weightGrams to it.receivedAt }
+            WeightStopSource.Bookoo -> if (!profileStop.bookooConnected()) null else {
+                profileStop.bookooReading()?.let { it.frame.weightGrams to it.receivedAt }
             }
         } ?: return null
         return sample.takeIf { (now - it.second).inWholeMilliseconds in 0..CUTOFF_SCALE_STALE_MILLIS }
@@ -601,19 +626,47 @@ private fun BrewProfile.initialControl(): PhaseControl = when (val program = pro
     }
 }
 
+/** For a scale-controlled run, keep the final extraction command active until that scale target wins. */
+private fun BrewProfile.withScaleWeightFinish(targetGrams: Float): BrewProfile {
+    val weightedProgram = (program as? BrewProgram.Phases)?.let { phasesProgram ->
+        val phases = phasesProgram.phases
+        val lastActiveIndex = phases.indexOfLast { it.control != PhaseControl.PumpPause }
+        if (lastActiveIndex < 0) phasesProgram
+        else phasesProgram.copy(
+            phases = phases.take(lastActiveIndex) + phases[lastActiveIndex].copy(
+                maximumDurationMillis = SCALE_WEIGHT_HOLD_PHASE_MILLIS,
+                exitConditions = emptyList(),
+            ),
+            execution = if (phasesProgram.version == 2) {
+                phasesProgram.execution.copy(
+                    maximumTotalDurationMillis = maxOf(
+                        phasesProgram.execution.maximumTotalDurationMillis,
+                        SCALE_WEIGHT_HOLD_PHASE_MILLIS,
+                    ),
+                )
+            } else phasesProgram.execution,
+        )
+    } ?: program
+    return copy(
+        // The machine register accepts whole grams. Round upward, then let the app scale stop at the exact target.
+        finishCondition = Condition.Weight(kotlin.math.ceil(targetGrams).toFloat()),
+        program = weightedProgram,
+    )
+}
+
 private fun BrewProfile.finishConditionReached(telemetry: BrewTelemetry): Boolean = when (val finish = finishCondition) {
     is Condition.Weight -> telemetry[BrewMetric.CupWeight]?.let { it >= finish.target } == true
     is Condition.Volume -> telemetry[BrewMetric.PumpedVolume]?.let { it >= finish.target } == true
     null -> false
 }
 
-private fun BrewProfile.weightFinishHandledByBookoo(cutoff: AppWeightCutoff?): Boolean =
-    cutoff?.source == WeightCutoffSource.Bookoo &&
+private fun BrewProfile.weightFinishHandledByBookoo(profileStop: ProfileWeightStop?): Boolean =
+    profileStop?.source == WeightStopSource.Bookoo &&
         (finishCondition as? Condition.Weight) != null &&
         BrewMetric.CupWeight !in copy(finishCondition = null).requiredMetrics()
 
-private fun BrewProfile.machineRequiredMetrics(cutoff: AppWeightCutoff?): Set<BrewMetric> =
-    if (weightFinishHandledByBookoo(cutoff)) {
+private fun BrewProfile.machineRequiredMetrics(profileStop: ProfileWeightStop?): Set<BrewMetric> =
+    if (weightFinishHandledByBookoo(profileStop)) {
         requiredMetrics() - BrewMetric.CupWeight
     } else {
         requiredMetrics()
@@ -634,3 +687,5 @@ private const val STOP_RETRY_INTERVAL_MS = 500L
 private const val MINIMUM_WRITE_INTERVAL_MS = 50L
 private const val EVALUATION_INTERVAL_MS = 50L
 private const val CUTOFF_SCALE_STALE_MILLIS = 1_000L
+/** LITA encodes the native timed phase duration as unsigned whole seconds. */
+private const val SCALE_WEIGHT_HOLD_PHASE_MILLIS = 65_535_000L

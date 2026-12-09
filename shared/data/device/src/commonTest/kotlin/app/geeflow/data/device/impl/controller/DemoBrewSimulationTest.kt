@@ -1,11 +1,27 @@
 package app.geeflow.data.device.impl.controller
 
 import app.geeflow.data.brew.model.PhaseControl
+import app.geeflow.data.device.model.DemoGrindScenario
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class DemoBrewSimulationTest {
+    @Test
+    fun `different grinds change puck flow under the same pressure command`() {
+        val target = PhaseControl.Pressure(6f)
+        val points = DemoGrindScenario.entries.map { grind ->
+            val simulation = DemoBrewSimulation(grind)
+            repeat(299) { simulation.advance(target, .1f) }
+            simulation.advance(target, .1f)
+        }
+        val (coarse, middle, fine) = points
+        assertEquals(coarse.pressure, middle.pressure)
+        assertEquals(middle.pressure, fine.pressure)
+        assertTrue(coarse.flowRate > middle.flowRate && middle.flowRate > fine.flowRate)
+        assertTrue(coarse.weight > middle.weight && middle.weight > fine.weight)
+    }
+
     @Test
     fun `pump approaches targets gradually and releases pressure during a pause`() {
         val simulation = DemoBrewSimulation()
