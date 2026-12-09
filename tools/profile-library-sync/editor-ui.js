@@ -141,7 +141,8 @@ function renderRecipeSummary() {
   $('#yield-unit').textContent=finish?.type==='volume'?'ml':'g';
   $('#targetYieldG').setAttribute('aria-label', finish?.type==='volume' ? 'Pumped volume target (ml)' : finish?.type==='weight' ? 'Cup weight target (g)' : 'Finish target');
   $('#ratio-status').textContent=settings.doseG?'Changing the ratio updates yield.':'Enter a coffee dose first.';
-  $('#deadline-seconds').value=(program()?.execution?.maximumTotalDurationMillis??40000)/1000;
+  const deadline=program()?.execution?.maximumTotalDurationMillis??40000;
+  $('#deadline-seconds').value=deadline===40000?'':deadline/1000;
   $('#finish-mode').value=finish?.type||'none';
   updateExecutionRouteControl();
   $('#profile-description').value=draft?.profile.description||'';
@@ -1613,7 +1614,8 @@ $('#show-telemetry').addEventListener('change',()=>renderCharts());
 $('#preview-panel').addEventListener('close',()=>renderCharts());
 $('#ratio-dialog').addEventListener('close',()=>{if(draft)renderRecipeSummary();});
 $('#deadline-seconds').addEventListener('change',event=>{
-  const n=Math.round(Number(event.target.value)*1000);if(!Number.isSafeInteger(n)||n<1||n>40000){setEditorStatus('Time limit must be between 0 and 40 seconds.','error');renderRecipeSummary();return;}
+  if(!event.target.value.trim()){programV2();program().execution.maximumTotalDurationMillis=40000;markDirty();renderAll();return;}
+  const n=Math.round(Number(event.target.value)*1000);if(n===40000){setEditorStatus('40 seconds is reserved for legacy unlimited profiles; choose another time.','error');renderRecipeSummary();return;}if(!Number.isSafeInteger(n)||n<1||n>86400000){setEditorStatus('Time limit must be between 0 and 86400 seconds.','error');renderRecipeSummary();return;}
   programV2();program().execution.maximumTotalDurationMillis=n;markDirty();renderAll();
 });
 $('#targetYieldG').addEventListener('change',event=>{

@@ -8,6 +8,7 @@ import app.geeflow.data.user.model.FlowChartRange
 import app.geeflow.presentation.feature.device.dashboard.model.ChartData
 
 sealed interface DeviceDashboardEvent {
+    data class HistoryBrewDeleted(val id: Long) : DeviceDashboardEvent
     data class MaintenanceReminderOpened(val type: CleaningType) : DeviceDashboardEvent
     data class ToggleChartVisibility(val type: DeviceDashboardViewState.DashboardChartType) : DeviceDashboardEvent
     data class FlowChartRangeSelected(val range: FlowChartRange) : DeviceDashboardEvent
@@ -25,6 +26,7 @@ sealed interface DeviceDashboardEvent {
         val recipeTargetGrams: Float? = null,
     ) : DeviceDashboardEvent
     data class LiveRecipeSelected(
+        val id: String,
         val name: String,
         val description: String,
         val extractionPhaseId: String?,
@@ -42,7 +44,7 @@ sealed interface DeviceDashboardEvent {
     data object OpenSystemSettingsClicked : DeviceDashboardEvent
     data object Resumed : DeviceDashboardEvent
     data class ShotDoseChanged(val doseGrams: Float) : DeviceDashboardEvent
-    data class GrindSettingChanged(val value: String) : DeviceDashboardEvent
+    data class GrindSettingChanged(val value: String, val historyId: Long? = null) : DeviceDashboardEvent
     data class GrindDraftChanged(val value: String) : DeviceDashboardEvent
     data class ExtractionPhaseStarted(val elapsedMillis: Long) : DeviceDashboardEvent
     data object AlarmClicked : DeviceDashboardEvent

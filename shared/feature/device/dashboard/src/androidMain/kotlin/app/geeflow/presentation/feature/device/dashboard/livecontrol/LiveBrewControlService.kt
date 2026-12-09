@@ -229,7 +229,7 @@ class LiveBrewControlService : Service() {
         proportionalGainBarPerGramPerSecond = intent.getFloatExtra(EXTRA_KP, .5f),
         integralGainBarPerGram = intent.getFloatExtra(EXTRA_KI, .1f),
         commandIntervalMillis = intent.getLongExtra(EXTRA_COMMAND_INTERVAL, LiveControlSettings.DEFAULT_COMMAND_INTERVAL_MILLIS),
-        shotDeadlineMillis = intent.getLongExtra(EXTRA_DEADLINE, 40_000L),
+        shotDeadlineMillis = intent.getLongExtra(EXTRA_DEADLINE, 86_400_000L),
     )
 
     private fun coordinator() = GlobalContext.get().get<LiveBrewTestCoordinator>()

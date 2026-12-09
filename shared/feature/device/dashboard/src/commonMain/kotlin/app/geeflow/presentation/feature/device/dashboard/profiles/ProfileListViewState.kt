@@ -34,6 +34,7 @@ data class ProfileListViewState(
         val id: String,
         val name: String,
         val description: String,
+        val dateTime: String = "",
         val grindSetting: String? = null,
         val selected: Boolean = false,
     )

@@ -57,7 +57,7 @@ import kotlinx.serialization.json.Json
     val doseGrams: Float = 18f,
     val ratio: Float = 2f,
     val useRatio: Boolean = false,
-    val deadlineMillis: Long = 40_000,
+    val deadlineMillis: Long = 86_400_000,
     val pressureCeilingBar: Float = 9f,
     val pressureSlewBarPerSecond: Float = 1f,
     val basePressureBar: Float = 3f,
@@ -81,6 +81,13 @@ import kotlinx.serialization.json.Json
     val mappingsAccepted: Boolean = false,
     val favorite: Boolean = false,
 )
+
+/** The probe starts extraction after the soak; the later extraction phase holds its result. */
+fun LiveRecipeDocument.summaryExtractionPhaseId(): String? =
+    phases.firstOrNull { it.control == RecipeControl.FeedbackFlow && it.flowProbe != null }?.id
+        ?: phases.firstOrNull { phase ->
+            phase.name.trim().equals("Extraction", true) || phase.name.trim().equals("Extraction start", true)
+        }?.id
 
 val LiveRecipeDocument.requiresScaleFeedback: Boolean
     get() {
@@ -158,7 +165,7 @@ object LiveRecipeCompiler {
             check(pressure != null && settings.pressureCeilingBar <= pressure.maximum, "Machine cannot provide the configured pump pressure range")
             check(settings.commandIntervalMillis >= capabilities.minimumWriteIntervalMillis, "Machine requires a slower command interval")
             check(document.mappings.isEmpty() || document.mappingsAccepted, "Review and accept source mappings before live execution")
-            val required = (if (document.usesAdaptiveFeedback) listOf(RecipeMetric.Pressure) else emptyList()) + (if (settings.maximumVolumeMl != null) listOf(RecipeMetric.Volume) else emptyList()) + document.phases.flatMap { phase -> phase.exits.map { it.metric } + phase.captures.map { it.metric } +
+            val required = (if (document.usesAdaptiveFeedback || document.isTrackingTest) listOf(RecipeMetric.Pressure) else emptyList()) + (if (settings.maximumVolumeMl != null) listOf(RecipeMetric.Volume) else emptyList()) + document.phases.flatMap { phase -> phase.exits.map { it.metric } + phase.captures.map { it.metric } +
                 listOfNotNull(phase.target.metric, phase.rampStart.metric) +
                 (if (phase.control in setOf(RecipeControl.MachineFlow, RecipeControl.FeedbackFlow) || phase.machineFlowLimitMlPerSecond != null || phase.flowProbe != null) listOf(RecipeMetric.MachineFlow) else emptyList()) }
             required.distinct().forEach { metric ->

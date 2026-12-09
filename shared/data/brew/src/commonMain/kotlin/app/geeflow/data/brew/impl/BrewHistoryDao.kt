@@ -175,7 +175,10 @@ class BrewHistoryDao(private val database: AppDatabase) {
     }
 
     fun deleteBrew(id: Long) {
-        dbQuery.deleteById(id)
+        database.transaction {
+            dbQuery.deleteUnsharedMetadataForBrew(id)
+            dbQuery.deleteById(id)
+        }
     }
 
     @Suppress("LongParameterList")

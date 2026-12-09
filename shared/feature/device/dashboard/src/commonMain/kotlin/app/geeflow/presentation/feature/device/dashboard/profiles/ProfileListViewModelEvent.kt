@@ -31,5 +31,6 @@ sealed interface ProfileListViewModelEvent {
         val recipeTargetGrams: Float? = null,
         val recordedPhaseIds: Set<String> = emptySet(),
     ) : ProfileListViewModelEvent
+    data class HistoryBrewDeleted(val id: Long) : ProfileListViewModelEvent
     data class ShowSnackbar(val message: String) : ProfileListViewModelEvent
 }

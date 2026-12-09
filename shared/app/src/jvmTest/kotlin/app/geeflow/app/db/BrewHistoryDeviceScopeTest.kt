@@ -140,6 +140,17 @@ class BrewHistoryDeviceScopeTest {
             assertEquals(listOf(11L), history.getBrewsForDevice(7, 11, "", 20, 0).map { it.deviceId })
             assertEquals(listOf(22L), history.getBrewsForDevice(7, 22, "", 20, 0).map { it.deviceId })
             assertEquals(3, history.getBrews(7, "", 20, 0).size)
+
+            // Duplicate rows share a metadata key; deleting one must preserve the other.
+            history.saveShotMetadata(BrewShotMetadata(deviceId = 11, startedAt = Instant.fromEpochMilliseconds(1_000),
+                doseGrams = 18f, updatedAtEpochMillis = 4_000))
+            history.addBrew(entry(deviceId = 11, startedAt = 1_000), emptyMap())
+            val duplicateIds = history.getBrewsForDevice(7, 11, "", 20, 0).map { it.id }
+            history.deleteBrew(duplicateIds.first())
+            assertEquals(18f, history.getBrewsForDevice(7, 11, "", 20, 0).single().doseGrams)
+            history.deleteBrew(duplicateIds.last())
+            assertNull(database.brewHistoryQueries.selectShotMetadata(11, 1_000).executeAsOneOrNull())
+            assertEquals(2, history.getBrews(7, "", 20, 0).size)
         }
     }
 

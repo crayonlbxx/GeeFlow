@@ -236,22 +236,24 @@ private fun outputReading(
             (state.brew.phaseProgram as? BrewProgram.Phases)?.recipe?.settings,
         ).third?.toDouble()
     } else null
-    val volumeFinish = targetWeightGrams == null && nativeTargetWeightGrams == null &&
+    val appScaleWeight = bookooReadoutWeight(history, scaleConnected, scaleWeightGrams,
+        state.brew.scaleSamples, state.brew.historyFinalWeightGrams)
+    val usesAppScale = applicationScaleOnly || targetWeightGrams != null || appScaleWeight != null
+    val volumeFinish = !usesAppScale && targetWeightGrams == null && nativeTargetWeightGrams == null &&
         historicalStopTarget == null && finish is Condition.Volume
     val target = historicalRecipeTarget ?: targetWeightGrams ?: nativeTargetWeightGrams ?: historicalStopTarget?.toDouble() ?: when (finish) {
         is Condition.Weight -> finish.target
-        is Condition.Volume -> finish.target
+        is Condition.Volume -> finish.target.takeUnless { usesAppScale }
         null -> null
     }
     val connected = state.device.connectionStatus == DeviceDashboardViewState.Device.ConnectionStatus.Connected
-    val usesAppScale = applicationScaleOnly || targetWeightGrams != null
     val liveScaleWeight = when {
-        usesAppScale -> scaleWeightGrams?.toDouble()
+        usesAppScale -> appScaleWeight?.toDouble()
         history && state.brew.historyFinalWeightGrams != null -> state.brew.historyFinalWeightGrams.toDouble()
         else -> weight
     }
     val canReadOutput = if (usesAppScale) {
-        scaleConnected && liveScaleWeight != null
+        (history || scaleConnected) && liveScaleWeight != null
     } else if (volumeFinish) {
         history || connected
     } else if (history) {
@@ -272,7 +274,7 @@ private fun outputReading(
         else -> null
     }
     val cupFlow = cupFlowGramsPerSecond.takeIf {
-        if (usesAppScale) scaleConnected
+        if (usesAppScale) history || scaleConnected
         else history || state.device.smartScaleConnected
     }
     return OutputReading(value, stringResource(unit), note, cupFlow)

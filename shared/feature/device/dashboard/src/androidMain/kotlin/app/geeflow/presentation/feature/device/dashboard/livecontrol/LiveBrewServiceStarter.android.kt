@@ -37,7 +37,13 @@ private object AndroidLiveRecipes {
                 }
             },
             initialRecipe = AdaptiveFeedbackRecipe.document.takeUnless { prefs.getBoolean("adaptive_feedback_seeded", false) },
-        ).also { store = it }
+            initialRecipes = TrackingTestRecipes.documents.takeUnless { prefs.getBoolean("tracking_tests_seeded_v1", false) }.orEmpty(),
+        ).also {
+            if (it.loadError == null && TrackingTestRecipes.documents.all { preset -> it.recipes.value.any { recipe -> recipe.id == preset.id } }) {
+                prefs.edit().putBoolean("tracking_tests_seeded_v1", true).commit()
+            }
+            store = it
+        }
     }
 }
 
@@ -113,7 +119,7 @@ actual fun rememberLiveBrewServiceStarter(): LiveBrewServiceStarter {
                         KEY_COMMAND_INTERVAL,
                         LiveControlSettings.DEFAULT_COMMAND_INTERVAL_MILLIS,
                     ),
-                    shotDeadlineMillis = prefs.getLong(KEY_DEADLINE, 40_000L),
+                    shotDeadlineMillis = prefs.getLong(KEY_DEADLINE, 86_400_000L).let { if (it == 40_000L) 86_400_000L else it },
                 )
             }
 

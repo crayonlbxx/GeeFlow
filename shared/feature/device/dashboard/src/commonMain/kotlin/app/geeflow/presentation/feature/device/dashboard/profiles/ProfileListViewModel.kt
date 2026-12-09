@@ -18,6 +18,7 @@ import app.geeflow.data.device.model.requiredMetrics
 import app.geeflow.domain.brew.usecase.BindProfileUseCase
 import app.geeflow.domain.brew.usecase.DeleteProfileUseCase
 import app.geeflow.domain.brew.usecase.DuplicateProfileUseCase
+import app.geeflow.domain.brew.usecase.DeleteBrewHistoryUseCase
 import app.geeflow.domain.brew.usecase.GetBrewHistoryDataUseCase
 import app.geeflow.domain.brew.usecase.GetBrewHistoryScaleSamplesUseCase
 import app.geeflow.domain.brew.usecase.GetBrewHistoryUseCase
@@ -51,6 +52,7 @@ import app.geeflow.presentation.feature.device.dashboard.profiles.ProfileListVie
 import co.touchlab.kermit.Logger
 import geeflow.shared.feature.device.dashboard.generated.resources.Res
 import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_description
+import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_duration
 import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_freehand
 import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_manual
 import geeflow.shared.feature.device.dashboard.generated.resources.brew_history_profile
@@ -79,6 +81,7 @@ internal class ProfileListViewModel(
     private val duplicateProfileUseCase: DuplicateProfileUseCase,
     private val updateBrewProfilesPositionsUseCase: UpdateBrewProfilesPositionsUseCase,
     private val getBrewHistoryUseCase: GetBrewHistoryUseCase,
+    private val deleteBrewHistory: DeleteBrewHistoryUseCase,
     private val getBrewHistoryDataUseCase: GetBrewHistoryDataUseCase,
     private val getBrewHistoryScaleSamplesUseCase: GetBrewHistoryScaleSamplesUseCase,
     private val getFavoriteProfiles: GetFavoriteProfilesUseCase,
@@ -140,6 +143,7 @@ internal class ProfileListViewModel(
         is ProfileListEvent.ProfilePreviewSelected -> setSelectedProfileId(event.id, navigateToBrewPage = false)
         is HistoryClicked -> toggleHistory()
         is HistoryBrewSelected -> showHistoryBrew(event.id)
+        is ProfileListEvent.DeleteHistoryBrew -> deleteHistoryBrew(event.id)
         is ProfileListEvent.HistoryGrindSettingChanged -> historyGrindSettingChanged(event)
         is LoadMoreHistory -> loadMoreHistory()
         is SearchQueryChanged -> searchQueryChanged(event.query)
@@ -242,6 +246,13 @@ internal class ProfileListViewModel(
         )
     }
 
+    private fun deleteHistoryBrew(id: String) = launchCatching(::onError) {
+        val entry = historyEntries.firstOrNull { it.id.toString() == id } ?: return@launchCatching
+        deleteBrewHistory(entry.id)
+        emitEvent(ProfileListViewModelEvent.HistoryBrewDeleted(entry.id))
+        reloadHistory()
+    }
+
     private fun historyGrindSettingChanged(event: ProfileListEvent.HistoryGrindSettingChanged) {
         val entryId = event.id.toLongOrNull() ?: return
         historyEntries = historyEntries.map { entry ->
@@ -257,7 +268,8 @@ internal class ProfileListViewModel(
     private suspend fun BrewHistoryEntry.toHistoryBrew() = ProfileListViewState.HistoryBrew(
         id = id.toString(),
         name = displayName(),
-        description = getString(Res.string.brew_history_description, startedAt.formatted(), durationSeconds),
+        description = getString(Res.string.brew_history_duration, durationSeconds),
+        dateTime = startedAt.formatted(),
         grindSetting = grindSetting,
     )
 

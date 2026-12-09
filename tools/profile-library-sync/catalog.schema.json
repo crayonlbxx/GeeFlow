@@ -641,7 +641,7 @@
         "maximumTotalDurationMillis": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 40000
+          "maximum": 86400000
         }
       },
       "required": [],

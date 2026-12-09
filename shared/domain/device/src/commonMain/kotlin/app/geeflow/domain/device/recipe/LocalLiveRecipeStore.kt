@@ -11,18 +11,32 @@ class LocalLiveRecipeStore(
     private val read: () -> String?,
     private val write: (String) -> Unit,
     initialRecipe: LiveRecipeDocument? = null,
+    initialRecipes: List<LiveRecipeDocument> = emptyList(),
 ) {
     @Serializable private data class Collection(val version: Int = 1, val recipes: List<LiveRecipeDocument> = emptyList())
     private val json = Json { encodeDefaults = true }
     private val loaded = runCatching { read()?.let { json.decodeFromString<Collection>(it).also { collection -> require(collection.version == 1) } } ?: Collection() }
     val loadError: String? = loaded.exceptionOrNull()?.message
-    private val mutableRecipes = MutableStateFlow(loaded.getOrNull()?.recipes.orEmpty())
+    private val mutableRecipes = MutableStateFlow(loaded.getOrNull()?.recipes.orEmpty().map { recipe ->
+        // The original built-in preset imposed a universal 40-second cutoff.
+        if (recipe.settings.deadlineMillis == 40_000L) {
+            recipe.copy(settings = recipe.settings.copy(deadlineMillis = AdaptiveFeedbackRecipe.deadlineMillis),
+                phases = recipe.phases.map { phase ->
+                    if (recipe.id == AdaptiveFeedbackRecipe.id && phase.id == "extraction" && phase.maximumDurationMillis == 40_000L)
+                        phase.copy(maximumDurationMillis = AdaptiveFeedbackRecipe.deadlineMillis) else phase
+                })
+        } else recipe
+    })
     val recipes = mutableRecipes.asStateFlow()
 
     init {
-        if (initialRecipe != null && loadError == null && recipes.value.none { it.id == initialRecipe.id }) {
-            // Keep existing recipes available if initialization cannot persist the preset.
-            runCatching { save(initialRecipe) }
+        if (loadError == null) {
+            (listOfNotNull(initialRecipe) + initialRecipes).forEach { preset ->
+                if (recipes.value.none { it.id == preset.id }) {
+                    // Existing recipes stay available if a seed cannot be persisted.
+                    runCatching { save(preset) }
+                }
+            }
         }
     }
 

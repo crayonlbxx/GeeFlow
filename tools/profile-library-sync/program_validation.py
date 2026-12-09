@@ -46,7 +46,7 @@ def validate_program(program):
     check(integer(version,1,2),'Unsupported program version')
     policy=program.get('execution',{})
     fields(policy,'maximumTotalDurationMillis','execution policy')
-    check(integer(policy.get('maximumTotalDurationMillis',40000),1,40000),'Live deadline must be at most 40 seconds')
+    check(integer(policy.get('maximumTotalDurationMillis',40000),1,86400000),'Live deadline must be at most 24 hours')
     check(version==2 or policy.get('maximumTotalDurationMillis',40000)==40000,'Custom deadline requires v2')
     if program.get('type')=='recording':
         check('phases' not in program and 'recipe' not in program,'Invalid recording program fields')

@@ -11,7 +11,7 @@ object AdaptiveFeedbackRecipe {
     const val freezeBar = 7.5f
     const val stopBar = 9f
     const val volumeMl = 60f
-    const val deadlineMillis = 40_000L
+    const val deadlineMillis = 86_400_000L
     const val commandIntervalMillis = 250L
     const val slewBarPerSecond = 1f
     const val maximumFlow = 3.5f

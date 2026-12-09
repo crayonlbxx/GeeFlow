@@ -302,8 +302,8 @@
     <string name="dashboard_demo_grind_right">Just right</string>
     <string name="dashboard_demo_grind_fine">Too fine</string>
     <string name="dashboard_adaptive_demo_scale">Simulate cup scale</string>
-    <string name="dashboard_adaptive_limits_scaled">Experimental · Stops at yield, %1$s mL pumped or %2$s s</string>
-    <string name="dashboard_adaptive_limits_pump">Experimental · Machine flow only · Stops at %1$s mL pumped or %2$s s</string>
+    <string name="dashboard_adaptive_limits_scaled">Experimental · Stops at yield, %1$s mL pumped or %2$s h</string>
+    <string name="dashboard_adaptive_limits_pump">Experimental · Machine flow only · Stops at %1$s mL pumped or %2$s h</string>
     <string name="dashboard_live_stop_pending">Stop pending · Waiting for machine confirmation</string>
     <string name="dashboard_ready_recipe">Ready</string>
     <string name="dashboard_edit_recipe">Edit recipe</string>
@@ -344,4 +344,10 @@
     <string name="dashboard_phase_or">or</string>
     <string name="dashboard_phase_min">minimum %1$s s</string>
     <string name="dashboard_phase_stable">measurement stability %1$s s</string>
+    <string name="brew_history_duration">%1$d s</string>
+    <string name="brew_history_delete">Delete brew</string>
+    <string name="brew_history_delete_confirm">Delete this brew and its recorded data?</string>
+    <string name="brew_history_cancel">Cancel</string>
+    <string name="brew_history_delete_action">Delete</string>
+    <string name="dashboard_tracking_test_limits">Experimental test · 20 s program · Stops earlier at selected cup weight, 60 mL pumped, 10 bar measured, or 30 s · Pressure increases at up to 1 bar/s</string>
 </resources>

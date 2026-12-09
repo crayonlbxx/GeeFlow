@@ -14,6 +14,25 @@ import kotlin.test.assertTrue
 class AdaptiveFeedbackFlowTest {
     private val capabilities = ProfilingCapabilities(livePressure = mapOf(PressureLocation.Pump to TargetRange(0f, 12f, .1f)))
 
+    @Test fun summaryStartsAtProbeImmediatelyAfterSoak() {
+        assertEquals("probe", AdaptiveFeedbackRecipe.document.summaryExtractionPhaseId())
+    }
+
+    @Test fun existingAdaptivePresetDropsLegacyFortySecondCutoff() {
+        var stored: String? = null
+        val old = AdaptiveFeedbackRecipe.document.let { recipe ->
+            recipe.copy(settings = recipe.settings.copy(deadlineMillis = 40_000L), phases = recipe.phases.map {
+                if (it.id == "extraction") it.copy(maximumDurationMillis = 40_000L) else it
+            })
+        }
+        LocalLiveRecipeStore(read = { stored }, write = { stored = it }).save(old)
+        val migrated = LocalLiveRecipeStore(read = { stored }, write = { stored = it }).recipes.value.single()
+        assertEquals(AdaptiveFeedbackRecipe.deadlineMillis, migrated.settings.deadlineMillis)
+        assertEquals(AdaptiveFeedbackRecipe.deadlineMillis, migrated.phases.last().maximumDurationMillis)
+        assertEquals(old.settings.maximumVolumeMl, migrated.settings.maximumVolumeMl)
+        assertEquals(old.settings.pressureCeilingBar, migrated.settings.pressureCeilingBar)
+    }
+
     @Test fun lateScaleHandoffPreservesTheLearnedErrorAtTheSameOperatingPoint() {
         val flow = AdaptiveFeedbackFlow()
         for (at in 0L..500L step 250) {

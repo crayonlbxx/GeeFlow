@@ -22,15 +22,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import app.geeflow.data.brew.model.BrewProgram
 import app.geeflow.data.brew.model.BrewScaleSample
 import app.geeflow.data.brew.model.PhaseTransition
+import app.geeflow.presentation.feature.device.dashboard.main.GrindSettingRow
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardEvent
 import app.geeflow.presentation.feature.device.dashboard.main.DeviceDashboardViewState
 import app.geeflow.presentation.feature.device.dashboard.model.ChartData
@@ -93,7 +93,7 @@ internal fun BrewShotSummaryFooter(
         finalWeightGrams, brew.recordedPhaseIds,
         recordedExtractionStartMillis = brew.extractionStartMillis.takeIf {
             phaseProgram == null && brew.extractionStartEstimated == false
-        },
+        } ?: Long.MAX_VALUE.takeIf { phaseProgram == null && brew.isLiveRecipe },
     )
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val historyIndex = profiles.history.indexOfFirst { it.id == brew.historyId?.toString() }
@@ -169,6 +169,19 @@ private fun ShotMetadata(
 ) {
     val brew = state.brew
     val isHistory = state.brew.historyId != null
+    val sourceGrind = if (isHistory || brew.startedAt != null) brew.grindSetting.orEmpty() else state.grindDraft
+    val grindFieldState = key(brew.historyId, brew.startedAt) { rememberTextFieldState(initialText = sourceGrind) }
+    LaunchedEffect(sourceGrind) {
+        if (grindFieldState.text.toString() != sourceGrind) grindFieldState.edit { replace(0, length, sourceGrind) }
+    }
+    fun updateGrind(value: String) {
+        if (isHistory || brew.startedAt != null) {
+            onEvent(DeviceDashboardEvent.GrindSettingChanged(value, historyId = brew.historyId))
+            if (isHistory) brew.historyId?.let { id ->
+                onHistoryGrindSettingChanged(id.toString(), value.trim().takeIf(String::isNotEmpty))
+            }
+        } else onEvent(DeviceDashboardEvent.GrindDraftChanged(value))
+    }
     val historyGrind = if (isHistory) {
         "${stringResource(Res.string.dashboard_grind)} ${brew.grindSetting?.takeIf(String::isNotBlank) ?: "—"}"
     } else {
@@ -221,29 +234,8 @@ private fun ShotMetadata(
                 }
             }
             if (showGrind) {
-                OutlinedTextField(
-                    value = if (isHistory || brew.startedAt != null) brew.grindSetting.orEmpty() else state.grindDraft,
-                    onValueChange = {
-                        if (isHistory || brew.startedAt != null) {
-                            onEvent(DeviceDashboardEvent.GrindSettingChanged(it))
-                            if (isHistory) brew.historyId?.let { id ->
-                                onHistoryGrindSettingChanged(id.toString(), it.trim().takeIf(String::isNotEmpty))
-                            }
-                        } else onEvent(DeviceDashboardEvent.GrindDraftChanged(it))
-                    },
-                    label = { Text(stringResource(Res.string.dashboard_grind)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    shape = MaterialTheme.shapes.small,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                    ),
-                    modifier = Modifier.weight(1f).heightIn(min = 52.dp),
-                )
+                GrindSettingRow(grindFieldState, onCommit = { updateGrind(grindFieldState.text.toString()) },
+                    modifier = Modifier.weight(1f), compact = true)
             }
             if (isHistory) {
                 IconButton(
@@ -301,30 +293,8 @@ private fun ShotMetadata(
                 }
             }
         }
-        if (showGrind) OutlinedTextField(
-            value = if (isHistory || brew.startedAt != null) brew.grindSetting.orEmpty() else state.grindDraft,
-            onValueChange = {
-                if (isHistory || brew.startedAt != null) {
-                    onEvent(DeviceDashboardEvent.GrindSettingChanged(it))
-                    if (isHistory) brew.historyId?.let { id ->
-                        onHistoryGrindSettingChanged(id.toString(), it.trim().takeIf(String::isNotEmpty))
-                    }
-                }
-                else onEvent(DeviceDashboardEvent.GrindDraftChanged(it))
-            },
-            label = { Text(stringResource(Res.string.dashboard_grind)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            textStyle = MaterialTheme.typography.bodyMedium,
-            shape = MaterialTheme.shapes.small,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-            ),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (showGrind) GrindSettingRow(grindFieldState, onCommit = { updateGrind(grindFieldState.text.toString()) },
+            modifier = Modifier.fillMaxWidth(), compact = true)
     }
 }
 

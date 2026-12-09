@@ -156,7 +156,8 @@ fun getMockProfileListViewState(showHistory: Boolean = false) = ProfileListViewS
             } else {
                 "Zuppa"
             },
-            description = "2026-08-0${index % 9 + 1} 08:${30 + index} • ${26 + index} s",
+            description = "${26 + index} s",
+            dateTime = "2026-08-0${index % 9 + 1} 08:${30 + index}",
             selected = index == 0,
         )
     },

@@ -133,7 +133,7 @@ data class LiveControlSettings(
     val proportionalGainBarPerGramPerSecond: Float = .5f,
     val integralGainBarPerGram: Float = .1f,
     val commandIntervalMillis: Long = DEFAULT_COMMAND_INTERVAL_MILLIS,
-    val shotDeadlineMillis: Long = 40_000L,
+    val shotDeadlineMillis: Long = 86_400_000L,
 ) {
     init {
         require(basePressureBar in 0f..maximumPressureBar && maximumPressureBar <= 12f)

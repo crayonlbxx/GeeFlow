@@ -303,8 +303,8 @@
     <string name="dashboard_demo_grind_right">合适</string>
     <string name="dashboard_demo_grind_fine">过细</string>
     <string name="dashboard_adaptive_demo_scale">模拟咖啡秤</string>
-    <string name="dashboard_adaptive_limits_scaled">实验性方案 · 达到出杯量、泵水 %1$s mL 或 %2$s 秒时停止</string>
-    <string name="dashboard_adaptive_limits_pump">实验性方案 · 仅用机器流量 · 泵水达 %1$s mL 或 %2$s 秒时停止</string>
+    <string name="dashboard_adaptive_limits_scaled">实验性方案 · 达到出杯量、泵水 %1$s mL 或 %2$s 小时时停止</string>
+    <string name="dashboard_adaptive_limits_pump">实验性方案 · 仅用机器流量 · 泵水达 %1$s mL 或 %2$s 小时时停止</string>
     <string name="dashboard_live_stop_pending">正在停止 · 等待咖啡机确认</string>
     <string name="dashboard_ready_recipe">准备好</string>
     <string name="dashboard_edit_recipe">编辑方案</string>
@@ -345,4 +345,10 @@
     <string name="dashboard_phase_or">或</string>
     <string name="dashboard_phase_min">最短 %1$s 秒</string>
     <string name="dashboard_phase_stable">测量值稳定 %1$s 秒</string>
+    <string name="brew_history_duration">%1$d 秒</string>
+    <string name="brew_history_delete">删除萃取记录</string>
+    <string name="brew_history_delete_confirm">删除此记录及其数据？</string>
+    <string name="brew_history_cancel">取消</string>
+    <string name="brew_history_delete_action">删除</string>
+    <string name="dashboard_tracking_test_limits">实验性测试 · 程序 20 秒 · 达到设定出杯量、泵水 60 mL、实测压力 10 bar 或 30 秒时提前停止 · 压力每秒最多上升 1 bar</string>
 </resources>

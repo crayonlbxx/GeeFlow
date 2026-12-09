@@ -54,6 +54,8 @@ import app.geeflow.domain.device.recipe.LiveRecipeDocument
 import app.geeflow.domain.device.recipe.LiveRecipeJson
 import app.geeflow.domain.device.recipe.LiveRecipeScaleInput
 import app.geeflow.domain.device.recipe.usesAdaptiveFeedback
+import app.geeflow.domain.device.recipe.isTrackingTest
+import app.geeflow.domain.device.recipe.summaryExtractionPhaseId
 import app.geeflow.domain.device.recipe.requiresScaleFeedback
 import app.geeflow.presentation.feature.device.dashboard.livecontrol.rememberLiveBrewServiceStarter
 import app.geeflow.presentation.feature.device.dashboard.main.ShotRecipeSettings
@@ -176,7 +178,7 @@ internal fun DeviceDashboardScreen(
     }
     val selectedRecipe = if (liveActive || liveStopPending) runRecipe ?: selectedLiveRecipe else selectedLiveRecipe
     var demoCupScale by remember(deviceId) { mutableStateOf(true) }
-    val canSimulateCupScale = viewState.device.isDemo && selectedRecipe?.usesAdaptiveFeedback == true
+    val canSimulateCupScale = viewState.device.isDemo && (selectedRecipe?.usesAdaptiveFeedback == true || selectedRecipe?.isTrackingTest == true)
     val liveWeightAvailable = when {
         (liveActive || liveStopPending) && liveRun.scaleInput != null -> liveRun.scaleInput != LiveRecipeScaleInput.None
         canSimulateCupScale -> demoCupScale
@@ -188,9 +190,7 @@ internal fun DeviceDashboardScreen(
     androidx.compose.runtime.LaunchedEffect(liveRun.runId, liveRun.samples, sameRecipe) {
         val runId = liveRun.runId ?: return@LaunchedEffect
         if (!sameRecipe || reportedExtractionRunId == runId) return@LaunchedEffect
-        val extractionPhaseId = runRecipe?.phases?.firstOrNull { phase ->
-            phase.name.trim().equals("Extraction", true) || phase.name.trim().equals("Extraction start", true)
-        }?.id ?: return@LaunchedEffect
+        val extractionPhaseId = runRecipe?.summaryExtractionPhaseId() ?: return@LaunchedEffect
         liveRun.samples.firstOrNull { it.phaseId == extractionPhaseId }?.let { extractionSample ->
             reportedExtractionRunId = runId
             viewModel.handleEvent(DeviceDashboardEvent.ExtractionPhaseStarted(extractionSample.elapsedMillis))
@@ -244,11 +244,10 @@ internal fun DeviceDashboardScreen(
             selectedLiveRecipe = recipe
                 viewModel.handleEvent(
                     DeviceDashboardEvent.LiveRecipeSelected(
+                        id = recipe.id,
                         name = recipe.name,
                         description = recipe.mappings.joinToString("\n"),
-                        extractionPhaseId = recipe.phases.firstOrNull { phase ->
-                            phase.name.trim().equals("Extraction", true) || phase.name.trim().equals("Extraction start", true)
-                        }?.id,
+                        extractionPhaseId = recipe.summaryExtractionPhaseId(),
                     ),
                 )
             coroutineScope.launch { pagerState.animateScrollToPage(1) }
@@ -278,7 +277,7 @@ internal fun DeviceDashboardScreen(
             val recipe = selectedLiveRecipe
             if (recipe == null || liveBrewCoordinator.owns(deviceId) || liveIssues.isNotEmpty()) return@RecipeDashboardContent
             val adaptive = recipe.usesAdaptiveFeedback
-            val demo = adaptive && viewState.device.isDemo
+            val demo = (adaptive || recipe.isTrackingTest) && viewState.device.isDemo
             val simulateScale = demo && demoCupScale
             val shotRecipe = recipe.copy(
                 settings = recipe.settings.copy(
@@ -354,6 +353,8 @@ internal fun DeviceDashboardScreen(
                 coroutineScope.launch { pagerState.animateScrollToPage(1) }
             }
 
+            is app.geeflow.presentation.feature.device.dashboard.profiles.ProfileListViewModelEvent.HistoryBrewDeleted ->
+                viewModel.handleEvent(DeviceDashboardEvent.HistoryBrewDeleted(it.id))
             is ShowSnackbar -> coroutineScope.launch {
                 snackbarState.currentSnackbarData?.dismiss()
                 snackbarState.showSnackbar(it.message)

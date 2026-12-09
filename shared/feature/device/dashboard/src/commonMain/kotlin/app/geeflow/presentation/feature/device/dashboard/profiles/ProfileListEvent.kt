@@ -11,6 +11,7 @@ sealed interface ProfileListEvent {
     data class BindProfileClicked(val id: String) : ProfileListEvent
     data class Reordered(val from: Int, val to: Int) : ProfileListEvent
     data class SearchQueryChanged(val query: String) : ProfileListEvent
+    data class DeleteHistoryBrew(val id: String) : ProfileListEvent
     data class HistoryBrewSelected(val id: String) : ProfileListEvent
     data class HistoryGrindSettingChanged(val id: String, val grindSetting: String?) : ProfileListEvent
     data object LoadMoreHistory : ProfileListEvent

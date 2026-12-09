@@ -106,3 +106,15 @@ WHERE userId = :userId
 
 deleteById:
 DELETE FROM brew_history WHERE id = ?;
+
+-- Metadata can be shared by duplicate history rows with the same device and start time.
+deleteUnsharedMetadataForBrew:
+DELETE FROM brew_history_metadata
+WHERE (deviceId, startedAt) IN (
+  SELECT h.deviceId, h.startedAt FROM brew_history h
+  WHERE h.id = :id AND h.deviceId IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM brew_history other
+      WHERE other.id != h.id AND other.deviceId = h.deviceId AND other.startedAt = h.startedAt
+    )
+);

@@ -55,7 +55,7 @@ class ProfileProgramEngine(
     private val deadline: Long get() = when (val p = profile.program) {
         is BrewProgram.Phases -> p.execution.maximumTotalDurationMillis
         is BrewProgram.Recording -> p.execution.maximumTotalDurationMillis
-    }.coerceAtMost(40000)
+    }.let { if (it == 40_000L) Long.MAX_VALUE else it }
 
 
     data class Output(val target: PhaseControl? = null, val phaseId: String? = null, val finish: String? = null) {

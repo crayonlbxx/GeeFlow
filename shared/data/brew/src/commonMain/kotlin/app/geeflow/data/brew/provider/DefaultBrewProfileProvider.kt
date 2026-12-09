@@ -22,6 +22,13 @@ class DefaultBrewProfileProvider {
         }
         val template = templates.firstOrNull { it.name.equals(canonicalName, ignoreCase = true) } ?: return null
         if (description == template.description) return null
+        // Update only the exact former bundled descriptions; preserve user-written text.
+        val oldFortySecondDescription = when (canonicalName) {
+            "Blooming Espresso" -> template.description.removeSuffix(".") + " · Limit: 40 s cap can stop before extraction."
+            "Cremina" -> template.description.replace(", source temperatures are omitted. LITA", ", source temperatures are omitted, and the 40 s GeeFlow limit can cut the taper short. LITA")
+            else -> null
+        }
+        if (description == oldFortySecondDescription) return template.description
         if (canonicalName == "Adaptive v2 - med/light" && description in adaptiveLegacyDescriptions) {
             return template.description
         }

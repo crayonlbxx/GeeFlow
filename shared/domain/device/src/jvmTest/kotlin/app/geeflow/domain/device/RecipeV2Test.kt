@@ -35,16 +35,15 @@ class RecipeV2Test {
             }
         }
     }
-    @Test fun deadlineAppliesToLegacyAndRecordingAndIsTerminal() {
-        val phase = BrewPhase("p", control = PhaseControl.Pressure(3f), maximumDurationMillis = 60000)
-        val profile = BrewProfile(userId=1,name="Deadline",description="",program=BrewProgram.Phases(listOf(phase)))
+    @Test fun legacyFortySecondDeadlineDoesNotCutOffLongProfiles() {
+        val phase = BrewPhase("p", control = PhaseControl.Pressure(3f), maximumDurationMillis = 60_000)
+        val profile = BrewProfile(userId = 1, name = "Long", description = "", program = BrewProgram.Phases(listOf(phase)))
         val engine = ProfileProgramEngine(profile)
-        assertNotNull(engine.tick(0,BrewTelemetry(emptyMap())).target)
-        assertEquals("profile_timeout",engine.tick(40000,BrewTelemetry(emptyMap())).finish)
-        engine.acknowledgeApplied(PhaseControl.Pressure(9f))
-        assertNull(engine.tick(41000,BrewTelemetry(emptyMap())).target)
-        val recording = profile.copy(program=BrewProgram.Recording(FreeHandRecording(FreeHandControlMode.Pressure,listOf(FreeHandSample(0,BrewDataPoint(3f,0f,0f,0f,0f)),FreeHandSample(60000,BrewDataPoint(3f,0f,0f,0f,0f))))))
-        assertEquals("profile_timeout",ProfileProgramEngine(recording).tick(40000,BrewTelemetry(emptyMap())).finish)
+        assertNotNull(engine.tick(0, BrewTelemetry(emptyMap())).target)
+        assertNotNull(engine.tick(40_000, BrewTelemetry(emptyMap())).target)
+        assertEquals("program_complete", engine.tick(60_000, BrewTelemetry(emptyMap())).finish)
+        val recording = profile.copy(program = BrewProgram.Recording(FreeHandRecording(FreeHandControlMode.Pressure, listOf(FreeHandSample(0, BrewDataPoint(3f,0f,0f,0f,0f)), FreeHandSample(60_000, BrewDataPoint(3f,0f,0f,0f,0f))))))
+        assertNotNull(ProfileProgramEngine(recording).tick(40_000, BrewTelemetry(emptyMap())).target)
     }
     @Test fun capturesRejectStaleReadingsAndInvalidReferences() {
         val phase=BrewPhase("capture",control=PhaseControl.Flow(3f),maximumDurationMillis=5000,entryCaptures=listOf(CaptureAction("x",BrewMetric.PumpFlow)),targetSource=TargetSource(TargetSourceKind.CapturedValue,capture="x"))

@@ -77,6 +77,8 @@ class LiveRecipeEngine(compiled: CompiledLiveRecipe, private val useWeight: Bool
         ended?.let { return RecipeEngineOutput(finish = it) }
         fun finish(reason: String): RecipeEngineOutput { stop(reason); return RecipeEngineOutput(finish = reason, events = events) }
         if (now >= settings.deadlineMillis) return finish("shot_deadline")
+        if (recipe.isTrackingTest && measurements.require(RecipeMetric.Pressure, now).value >= TrackingTestRecipes.measuredPressureStopBar)
+            return finish("pressure_limit")
         val measuredPressure = if (adaptive == null) null else measurements.require(RecipeMetric.Pressure, now).value
         if (adaptive != null) {
             if (requireNotNull(measuredPressure) >= AdaptiveFeedbackRecipe.stopBar) return finish("pressure_limit")
@@ -89,8 +91,9 @@ class LiveRecipeEngine(compiled: CompiledLiveRecipe, private val useWeight: Bool
         if (weight != null && weight >= settings.yieldGrams) return finish("global_weight")
         settings.maximumVolumeMl?.let { maximum ->
             val volume = measurements.require(RecipeMetric.Volume, now).value
-            val start = if (adaptive == null) 0f else shotStartVolume ?: volume.also { shotStartVolume = it }
-            if (adaptive != null && volume < (lastShotVolume ?: start)) return finish("volume_counter_reset")
+            val perShotVolume = adaptive != null || recipe.isTrackingTest
+            val start = if (perShotVolume) shotStartVolume ?: volume.also { shotStartVolume = it } else 0f
+            if (perShotVolume && volume < (lastShotVolume ?: start)) return finish("volume_counter_reset")
             lastShotVolume = volume
             if (volume - start >= maximum) return finish("global_volume")
         }
